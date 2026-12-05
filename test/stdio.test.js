@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, rmdir, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -47,6 +47,8 @@ async function connectFixture(t, replies, {
   const dir = await mkdtemp(path.join(tmpdir(), "inboxeu-mcp-"));
   const log = path.join(dir, "requests.jsonl");
   const envFile = path.join(dir, ".env");
+  const auditDirectory = path.join(dir, ".inboxeu-audit");
+  const auditLog = path.join(auditDirectory, "actions.jsonl");
   const settings = [];
   if (apiKey !== null) settings.push("INBOXEU_API_KEY=" + apiKey);
   if (accessMode) settings.push("INBOXEU_MODE=" + accessMode);
@@ -68,15 +70,15 @@ async function connectFixture(t, replies, {
     try {
       await client.close();
     } finally {
-      await rm(log, { force: true });
-      await rm(envFile, { force: true });
-      await rmdir(dir);
+      await rm(dir, { recursive: true, force: true });
     }
   });
   await client.connect(transport);
   return {
     client,
     envFile,
+    auditDirectory,
+    auditLog,
     call: (name, args = {}) => client.callTool({ name, arguments: args }),
     requests: async () => {
       const raw = (await readFile(log, "utf8")).trimEnd();
@@ -848,4 +850,54 @@ test("partial results and an inconclusive token check have readable text and str
   assert.equal(check.structuredContent.valid, null);
   assert.equal(check.content[0].text, "Inbox.eu did not report whether the token is valid.");
   assert.doesNotMatch(JSON.stringify(check), /httpStatus|\b200\b|fixture-token/);
+});
+
+test("the action audit records targets and outcomes but no secrets, request bodies or read actions", async t => {
+  const { call, auditLog } = await connectFixture(t, [
+    { body: { data: { id: "42" } } },
+    { body: { data: { id: "42" } } },
+    { body: { data: true } },
+    { body: { data: false } },
+    { status: 503, body: { error: "provider-only-secret" } },
+    { status: 201, body: { data: [{ token: "returned-private-token" }] } },
+  ], { accessMode: "full" });
+  const mailbox = { domainName: "Example.org", userId: "42" };
+  assert.deepEqual(resultData(await call("inboxeu_get_mailbox", mailbox)), { data: { id: "42" } });
+  await assert.rejects(readFile(auditLog), { code: "ENOENT" });
+  assert.equal(resultData(await call("inboxeu_update_mailbox", {
+    ...mailbox, body: { password: "private-password", forename: "private-name" },
+  })).success, true);
+  assert.equal(resultData(await call("inboxeu_delete_mailbox", mailbox)).success, true);
+  assert.equal((await call("inboxeu_delete_mailbox", mailbox)).structuredContent.success, false);
+  assert.equal((await call("inboxeu_delete_mailbox", mailbox)).isError, true);
+  assert.equal(resultData(await call("inboxeu_create_impersonation_token", {
+    ...mailbox, body: {},
+  })).impersonationToken, "returned-private-token");
+  const raw = await readFile(auditLog, "utf8");
+  assert.doesNotMatch(raw, /stdio-test-key|private-password|private-name|provider-only-secret|returned-private-token/);
+  const events = raw.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.filter(event => event.event === "attempt").map(event => [event.operation, event.method, event.target]), [
+    ["inboxeu_update_mailbox", "PUT", { domainName: "example.org", userId: "42" }],
+    ["inboxeu_delete_mailbox", "DELETE", { domainName: "example.org", userId: "42" }],
+    ["inboxeu_delete_mailbox", "DELETE", { domainName: "example.org", userId: "42" }],
+    ["inboxeu_delete_mailbox", "DELETE", { domainName: "example.org", userId: "42" }],
+    ["inboxeu_create_impersonation_token", "POST", { domainName: "example.org", userId: "42" }],
+  ]);
+  assert.deepEqual(events.filter(event => event.event === "outcome").map(event => event.status),
+    ["confirmed", "confirmed", "rejected", "unconfirmed", "confirmed"]);
+  assert.equal(events[7].httpStatus, 503);
+  assert.equal(new Set(events.map(event => event.actionId)).size, 5);
+  for (let i = 0; i < events.length; i += 2) {
+    assert.equal(events[i].actionId, events[i + 1].actionId);
+    assert.ok(Date.parse(events[i].time) <= Date.parse(events[i + 1].time));
+  }
+});
+
+test("an unavailable audit directory prevents deletion before the HTTP request", async t => {
+  const { call, requests, auditDirectory } = await connectFixture(t, [], { accessMode: "full" });
+  await writeFile(auditDirectory, "not a directory");
+  const result = await call("inboxeu_delete_mailbox", { domainName: "example.org", userId: "42" });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /not sent.*audit log/);
+  assert.deepEqual(await requests(), []);
 });

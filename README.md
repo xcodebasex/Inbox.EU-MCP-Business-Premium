@@ -282,3 +282,11 @@ You can ask Inbox.eu to email an administrator invitation or send account detail
 - When reading profiles, invoices, and two-factor authentication status, the server filters out keys, passwords, and secrets. To retrieve authenticator enrollment data or a mailbox sign-in token, explicitly call the corresponding tool in `full` mode.
 - Each API request has a 15-second timeout and a maximum response body size of 1 MiB. If the connection drops after a write request is sent, check the result in the Inbox.eu control panel before retrying. For large invoice lists, reduce `limit`.
 - The operation result is available in `structuredContent`. The `content` text block gives a short explanation when an operation is rejected or a change is unconfirmed. For a partially completed batch, it gives a summary. Individual mailbox results are available in `structuredContent.data`.
+
+### Local action audit
+
+In full mode, the server writes one attempt record before each non-GET API call and a separate outcome record afterward. The local file is `.inboxeu-audit/actions.jsonl`, next to the active `.env` file (also when using `--env-file`). Each pair shares an `actionId`. Records contain the timestamp, tool name, method, selected target identifiers where available, and outcome. They do not contain raw request or response bodies, passwords, API keys, tokens, or mail. GET calls and operations stopped before request validation are not logged.
+
+If an attempt cannot be saved, the server does not send the action. An `unconfirmed` outcome or an attempt without an outcome does not prove that the action failed; check the provider before retrying. `partial` means Inbox.eu reported that only part of a batch succeeded.
+
+The log is an audit trail, **not an object or mailbox backup**. Keep it private: target identifiers may be sensitive. On Unix, keep the directory and file readable only by the server's account (directory `0700`, file `0600`); on Windows, keep them in a private folder with appropriate ACLs. The server does not upload the log, rotate it, or remove old entries. Retain or archive it according to your organization's policy, preferably while the server is stopped.

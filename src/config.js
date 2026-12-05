@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { auditDirectoryName } from "./audit.js";
 import { isDeepStrictEqual, parseArgs, parseEnv } from "node:util";
 import { dnsName, emailAddress, operations, validateIdentifier, validateMailboxId } from "./operations.js";
 
@@ -130,6 +132,7 @@ export function loadConfig(argv = process.argv.slice(2)) {
   const config = serverSettings(readSettings(), options.mode);
   return {
     ...config,
+    auditDirectory: join(dirname(typeof file === "string" ? file : fileURLToPath(file)), auditDirectoryName),
     readApiKey() {
       const current = readSettings();
       // A new credential must never be paired with stale permissions or target defaults.
