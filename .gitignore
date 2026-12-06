@@ -5,3 +5,4 @@ node_modules/
 npm-debug.log*
 /plugins/inboxeu-business/mcp.json
 /plugins/inboxeu-business/mcp.json.*.tmp
+.inboxeu-audit/

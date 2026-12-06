@@ -140,7 +140,7 @@ Set `INBOXEU_API_KEY` in the local `.env` beside `package.json` and start the se
 {"mailboxEmail":"info@example.org"}
 ```
 
-The server takes the domain from the address, reads its mailbox directory over HTTPS, and finds the matching internal ID. It then fetches the account and verifies the identity before returning `data.email` and `data.id`. If the directory contains no matching address, the tool reports that outcome. An API access error leaves the mailbox status unconfirmed. Discovery happens on demand within that domain. The server does not save the discovered directory to disk.
+The server takes the domain from the address, reads its mailbox directory over HTTPS, and finds the matching internal ID. It then fetches the account and verifies the identity before returning the verified mailbox record. If the directory contains no matching address, the tool reports that outcome. An API access error leaves the mailbox status unconfirmed. Discovery happens on demand within that domain. The server does not save the discovered directory to disk.
 
 To see which domains the key can manage, ask “List my Inbox.eu domains”, or call `inboxeu_list_domains` with `{}`. Its `domains` array contains just the domain names.
 
@@ -158,7 +158,7 @@ An explicit or configured ID skips directory discovery. The same address check a
 
 `inboxeu_list_mailboxes` and `inboxeu_get_mailbox` use primary mailbox addresses. An address missing from the directory may still receive mail as an alias. In the Inbox.eu Business control panel, open **Aliases** and find the address under **Active aliases**. **Existing user** shows which mailbox receives its mail. The published HTTPS API has no documented alias lookup or management operations, and neither MCP mode offers them. [Inbox.eu API specification](https://api.inbox.eu/api/v1/doc.json)
 
-If you intend to delete an entire mailbox, first look up its primary address with `inboxeu_get_mailbox` and confirm the returned `data.email`. In `full` mode, pass the domain of that address as `domainName` and the verified `data.id` as `userId` to `inboxeu_delete_mailbox`. To remove only an alias, use the **Aliases** section in the control panel.
+To delete an entire mailbox, first look it up by its primary address with `inboxeu_get_mailbox`. The verified record is in `data` if it is an object, or `data[0]` if it is a one-element array. Confirm the record's `email` and copy its `id` or `userId` exactly, including any leading zeroes. If you cannot confirm the address or ID, stop. In `full` mode, pass the address's domain as `domainName` and the verified ID as `userId` to `inboxeu_delete_mailbox`. To remove only an alias, use the **Aliases** section in the control panel.
 
 ## Setting tool arguments in `.env`
 
@@ -282,3 +282,20 @@ You can ask Inbox.eu to email an administrator invitation or send account detail
 - When reading profiles, invoices, and two-factor authentication status, the server filters out keys, passwords, and secrets. To retrieve authenticator enrollment data or a mailbox sign-in token, explicitly call the corresponding tool in `full` mode.
 - Each API request has a 15-second timeout and a maximum response body size of 1 MiB. If the connection drops after a write request is sent, check the result in the Inbox.eu control panel before retrying. For large invoice lists, reduce `limit`.
 - The operation result is available in `structuredContent`. The `content` text block gives a short explanation when an operation is rejected or a change is unconfirmed. For a partially completed batch, it gives a summary. Individual mailbox results are available in `structuredContent.data`.
+
+### Local action audit
+
+In full mode, the server writes one attempt record before each non-GET API call and a separate outcome record afterward. The local file is `.inboxeu-audit/actions.jsonl`, next to the active `.env` file (also when using `--env-file`). Each pair shares an `actionId`. Records contain the timestamp, tool name, method, selected target identifiers where available, and outcome. They do not contain raw request or response bodies, passwords, API keys, tokens, or mail. GET calls and operations stopped before request validation are not logged.
+
+Example of a confirmed deletion (fictional data):
+
+```jsonl
+{"version":1,"actionId":"8e83dbf6-d54c-4886-8ca0-cf9d1c58d181","operation":"inboxeu_delete_mailbox","method":"DELETE","time":"2026-12-05T12:00:00.000Z","event":"attempt","target":{"domainName":"example.org","userId":"42"}}
+{"version":1,"actionId":"8e83dbf6-d54c-4886-8ca0-cf9d1c58d181","operation":"inboxeu_delete_mailbox","method":"DELETE","time":"2026-12-05T12:00:00.125Z","event":"outcome","status":"confirmed"}
+```
+
+For a mailbox deletion, the log keeps the domain and internal mailbox ID, not the primary email address. You may not be able to recover the address from the log after deletion. [Verify the primary address and ID before deleting](#mailbox-addresses-and-aliases).
+
+If an attempt cannot be saved, the server does not send the action. An `unconfirmed` outcome or an attempt without an outcome does not prove that the action failed; check the provider before retrying. `partial` means Inbox.eu reported that only part of a batch succeeded.
+
+The log is an audit trail, **not an object or mailbox backup**. Keep it private: target identifiers may be sensitive. On Unix, keep the directory and file readable only by the server's account (directory `0700`, file `0600`); on Windows, keep them in a private folder with appropriate ACLs. The server does not upload the log, rotate it, or remove old entries. Retain or archive it according to your organization's policy, preferably while the server is stopped.

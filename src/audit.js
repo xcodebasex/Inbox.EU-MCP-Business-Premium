@@ -1,0 +1,106 @@
+import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, mkdir, open } from "node:fs/promises";
+import { join } from "node:path";
+import { dnsName } from "./operations.js";
+
+export const auditDirectoryName = ".inboxeu-audit";
+export const auditLogName = "actions.jsonl";
+export const auditIncomplete = "The action was sent, but its audit outcome could not be saved. Check Inbox.eu before retrying.";
+
+export class AuditError extends Error {}
+
+function assertPrivate(stat, expectedType) {
+  const validType = expectedType === "directory" ? stat.isDirectory() : stat.isFile() && stat.nlink === 1;
+  const privateMode = process.platform === "win32" ||
+    ((stat.mode & 0o077) === 0 && stat.uid === process.getuid());
+  if (!validType || !privateMode) throw new Error("Unsafe audit storage.");
+}
+
+async function appendEvent(directory, event) {
+  try {
+    await mkdir(directory, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+  assertPrivate(await lstat(directory), "directory");
+  const file = join(directory, auditLogName);
+  // lstat also rejects symlinks on platforms without O_NOFOLLOW.
+  const existing = await lstat(file).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (existing) assertPrivate(existing, "file");
+  const flags = constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);
+  const handle = await open(file, flags, 0o600);
+  try {
+    assertPrivate(await handle.stat(), "file");
+    const line = Buffer.from(JSON.stringify(event) + "\n");
+    // O_APPEND and one write keep independently running MCP processes from
+    // overwriting each other's entries on a local filesystem.
+    const { bytesWritten } = await handle.write(line);
+    if (bytesWritten !== line.length) throw new Error("Incomplete audit record.");
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+function targetFor(operation, args, apiKey) {
+  const target = {};
+  const domain = args.domainName ?? args.body?.hostname ?? args.body?.domainName?.name;
+  if (typeof domain === "string" && !domain.includes(apiKey)) {
+    const normalized = dnsName(domain);
+    if (!normalized.includes(apiKey)) target.domainName = normalized;
+  }
+  for (const name of ["userId", "domainAdmin"]) {
+    const value = args[name];
+    if (typeof value === "string" && Buffer.byteLength(value) <= 256 && !value.includes(apiKey)) {
+      target[name] = value;
+    }
+  }
+  if (operation.name.endsWith("_profile") || operation.name.endsWith("_2fa")) {
+    target.account = "current_administrator";
+  }
+  return target;
+}
+
+function outcomeFor(result) {
+  if (result.success === false) return "rejected";
+  if (result.valid === null) return "unconfirmed";
+  if (!result.summary) return "confirmed";
+  const { succeeded, failed, requested } = result.summary;
+  if (succeeded === requested && requested > 0) return "confirmed";
+  if (succeeded > 0) return "partial";
+  if (failed === requested && requested > 0) return "rejected";
+  return "unconfirmed";
+}
+
+export async function auditAction({ directory, operation, args, apiKey, perform }) {
+  const actionId = randomUUID();
+  const common = { version: 1, actionId, operation: operation.name, method: operation.method };
+  const write = record => appendEvent(directory, { ...common, time: new Date().toISOString(), ...record });
+  try {
+    await write({ event: "attempt", target: targetFor(operation, args, apiKey) });
+  } catch {
+    throw new AuditError("Inbox.eu action was not sent: could not write the local audit log. Check its location and permissions.");
+  }
+  let result;
+  try {
+    result = await perform();
+  } catch (error) {
+    const httpStatus = Number.isInteger(error?.httpStatus) ? error.httpStatus : undefined;
+    try {
+      await write({ event: "outcome", status: "unconfirmed", httpStatus });
+    } catch {
+      throw new AuditError(auditIncomplete);
+    }
+    throw error;
+  }
+  const status = outcomeFor(result);
+  try {
+    await write({ event: "outcome", status });
+  } catch {
+    return { ...result, auditWarning: auditIncomplete };
+  }
+  return result;
+}

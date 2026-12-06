@@ -31,16 +31,19 @@ test("the default .env follows the installed server, even when its client starts
   const dir = await mkdtemp(path.join(tmpdir(), "inboxeu-config-"));
   const module = path.join(dir, "src", "config.mjs");
   const operationsFile = path.join(dir, "src", "operations.js");
+  const auditFile = path.join(dir, "src", "audit.js");
   const manifest = path.join(dir, "package.json");
   const file = path.join(dir, ".env");
   await mkdir(path.dirname(module));
   await copyFile(new URL("../src/config.js", import.meta.url), module);
   await copyFile(new URL("../src/operations.js", import.meta.url), operationsFile);
+  await copyFile(new URL("../src/audit.js", import.meta.url), auditFile);
   await writeFile(manifest, '{"type":"module"}');
   t.after(async () => {
     await rm(file, { force: true });
     await rm(module);
     await rm(operationsFile);
+    await rm(auditFile);
     await rm(manifest);
     await rmdir(path.dirname(module));
     await rmdir(dir);
@@ -60,6 +63,7 @@ test("the default .env follows the installed server, even when its client starts
   });
   const { readApiKey, ...catalog } = loadIsolatedConfig([]);
   assert.deepEqual(catalog, {
+    auditDirectory: path.join(dir, ".inboxeu-audit"),
     mode: "read-only", legacyWrites: false, domains: new Map(), toolDefaults: {},
   });
   assert.equal(readApiKey(), undefined);
