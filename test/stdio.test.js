@@ -359,6 +359,24 @@ test("address lookups select the named mailbox across domains and verify its ret
   ]);
 });
 
+test("a verified singleton mailbox array preserves userId and its leading zeroes", async t => {
+  const mailboxEmail = "office@example.org";
+  const { call, requests } = await connectFixture(t, [
+    { body: { data: [{ userId: "0042", user: "office" }] } },
+    { body: { data: [{ userId: "42", user: "office" }] } },
+  ], { defaults: { INBOXEU_DOMAINS: JSON.stringify({ "example.org": { office: "0042" } }) } });
+  assert.deepEqual(resultData(await call("inboxeu_get_mailbox", { mailboxEmail })), {
+    data: [{ userId: "0042", user: "office", email: mailboxEmail }],
+  });
+  const mismatch = await call("inboxeu_get_mailbox", { mailboxEmail });
+  assert.equal(mismatch.isError, true);
+  assert.match(mismatch.content[0].text, /did not confirm the requested mailbox/);
+  assert.deepEqual((await requests()).map(req => [req.method, req.url]), [
+    ["GET", apiRoot + "/domains/example.org/mail_users/0042"],
+    ["GET", apiRoot + "/domains/example.org/mail_users/0042"],
+  ]);
+});
+
 test("an unmapped address resolves through the live directory in clients with the older userId argument", async t => {
   const { call, requests } = await connectFixture(t, [
     { body: { data: { data: [{ id: 9, user: "sales" }], count: 2, active_count: 2 } } },

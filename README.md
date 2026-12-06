@@ -140,7 +140,7 @@ Set `INBOXEU_API_KEY` in the local `.env` beside `package.json` and start the se
 {"mailboxEmail":"info@example.org"}
 ```
 
-The server takes the domain from the address, reads its mailbox directory over HTTPS, and finds the matching internal ID. It then fetches the account and verifies the identity before returning `data.email` and `data.id`. If the directory contains no matching address, the tool reports that outcome. An API access error leaves the mailbox status unconfirmed. Discovery happens on demand within that domain. The server does not save the discovered directory to disk.
+The server takes the domain from the address, reads its mailbox directory over HTTPS, and finds the matching internal ID. It then fetches the account and verifies the identity before returning the verified mailbox record. If the directory contains no matching address, the tool reports that outcome. An API access error leaves the mailbox status unconfirmed. Discovery happens on demand within that domain. The server does not save the discovered directory to disk.
 
 To see which domains the key can manage, ask “List my Inbox.eu domains”, or call `inboxeu_list_domains` with `{}`. Its `domains` array contains just the domain names.
 
@@ -158,7 +158,7 @@ An explicit or configured ID skips directory discovery. The same address check a
 
 `inboxeu_list_mailboxes` and `inboxeu_get_mailbox` use primary mailbox addresses. An address missing from the directory may still receive mail as an alias. In the Inbox.eu Business control panel, open **Aliases** and find the address under **Active aliases**. **Existing user** shows which mailbox receives its mail. The published HTTPS API has no documented alias lookup or management operations, and neither MCP mode offers them. [Inbox.eu API specification](https://api.inbox.eu/api/v1/doc.json)
 
-If you intend to delete an entire mailbox, first look up its primary address with `inboxeu_get_mailbox` and confirm the returned `data.email`. In `full` mode, pass the domain of that address as `domainName` and the verified `data.id` as `userId` to `inboxeu_delete_mailbox`. To remove only an alias, use the **Aliases** section in the control panel.
+To delete an entire mailbox, first look it up by its primary address with `inboxeu_get_mailbox`. The verified record is in `data` if it is an object, or `data[0]` if it is a one-element array. Confirm the record's `email` and copy its `id` or `userId` exactly, including any leading zeroes. If you cannot confirm the address or ID, stop. In `full` mode, pass the address's domain as `domainName` and the verified ID as `userId` to `inboxeu_delete_mailbox`. To remove only an alias, use the **Aliases** section in the control panel.
 
 ## Setting tool arguments in `.env`
 
