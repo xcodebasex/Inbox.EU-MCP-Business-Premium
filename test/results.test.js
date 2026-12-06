@@ -126,6 +126,29 @@ test("grouped mailbox results count partial failures and keep only safe row deta
   });
 });
 
+test("excess batch rows or repeated mailbox IDs leave the entire acknowledgement uncertain", () => {
+  const cases = [
+    [1, [{ id: 8, created: true }, { success: false }]],
+    [1, { created: [{ user: { id: 8 } }], failed: [{ user: "two" }] }],
+    [2, [{ id: 8, created: true }, { userId: "8", created: true }]],
+    [2, { created: [{ user: { userId: "8" } }], failed: [{ user: { id: 8 } }] }],
+  ];
+  for (const [requestedCount, data] of cases) {
+    assert.throws(() => projectResult("inboxeu_create_mailboxes", { status: 200, data: { data } }, { requestedCount }),
+      { message: "The change may have been applied. Check Inbox.eu before retrying." });
+  }
+});
+
+test("valid batch acknowledgements need not include a stable ID on each row", () => {
+  for (const data of [
+    [{ id: 8, userId: "8", created: true }, { created: true }, { created: true }],
+    { created: [{ user: { id: 8, userId: "8" } }, { created: true }, { created: true }], failed: [] },
+  ]) {
+    assert.deepEqual(projectResult("inboxeu_create_mailboxes", { status: 200, data: { data } }, { requestedCount: 3 }).summary,
+      { requested: 3, reported: 3, succeeded: 3, failed: 0, unknown: 0 });
+  }
+});
+
 test("the exact premium mailbox quota reason exposes just its numeric limit", () => {
   const reason = "Could not create user. Reason: You can make maximum 2 premium users";
   const grouped = message => project("inboxeu_create_mailboxes", {

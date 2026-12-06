@@ -171,6 +171,22 @@ function groupedMailboxRow(item, group) {
   return mailboxRow(identity, recognizable && !contradicted ? "succeeded" : "unknown", record);
 }
 
+function hasRepeatedMailboxId(rows) {
+  const reported = new Set();
+  for (const { id, userId } of rows) {
+    // The provider may use either field and may serialize a numeric ID as a string.
+    // Count aliases once per row; do not infer identity when neither ID is usable.
+    const ids = new Set([id, userId].filter(value =>
+      (typeof value === "string" && value.length > 0 && !/[\s\u0000-\u001f\u007f]/u.test(value)) ||
+      (Number.isSafeInteger(value) && value >= 0)).map(String));
+    for (const value of ids) {
+      if (reported.has(value)) return true;
+      reported.add(value);
+    }
+  }
+  return false;
+}
+
 function mailboxBatch(data, requested) {
   let results;
   if (Array.isArray(data)) {
@@ -182,6 +198,10 @@ function mailboxBatch(data, requested) {
     results = data.created.map(item => groupedMailboxRow(item, "created"))
       .concat(data.failed.map(item => groupedMailboxRow(item, "failed")));
   } else {
+    throw unexpectedWriteShape();
+  }
+  // Do not count extra or duplicate rows as acknowledgements of distinct writes.
+  if ((requested != null && results.length > requested) || hasRepeatedMailboxId(results)) {
     throw unexpectedWriteShape();
   }
   const summary = { requested: requested ?? null, reported: results.length, succeeded: 0, failed: 0, unknown: 0 };
