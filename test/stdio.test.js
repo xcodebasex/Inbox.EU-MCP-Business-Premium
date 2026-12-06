@@ -24,7 +24,7 @@ const writeTools = [
 
 // The preload runs inside the real server process. Every HTTP attempt is captured
 // before a queued reply is returned, including unexpected calls and retries.
-function installFixture(replies, logPath, appendFileSync) {
+function installFixture(replies, logPath, auditLog, { appendFileSync, mkdirSync, renameSync }) {
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
     const body = await request.text();
@@ -36,6 +36,10 @@ function installFixture(replies, logPath, appendFileSync) {
     }) + "\n");
     const reply = replies.shift();
     if (!reply) throw new Error("Unexpected fixture request");
+    if (reply.blockAuditOutcome) {
+      renameSync(auditLog, auditLog + ".retained");
+      mkdirSync(auditLog);
+    }
     return Response.json(reply.body ?? {}, { status: reply.status ?? 200 });
   };
 }
@@ -55,8 +59,9 @@ async function connectFixture(t, replies, {
   for (const [key, value] of Object.entries(defaults)) settings.push(key + "=" + value);
   await writeFile(envFile, settings.join("\n"));
   await writeFile(log, "");
-  const preload = `import { appendFileSync } from "node:fs";
-    (${installFixture})(${JSON.stringify(replies)}, ${JSON.stringify(log)}, appendFileSync);`;
+  const preload = `import { appendFileSync, mkdirSync, renameSync } from "node:fs";
+    (${installFixture})(${JSON.stringify(replies)}, ${JSON.stringify(log)}, ${JSON.stringify(auditLog)},
+      { appendFileSync, mkdirSync, renameSync });`;
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: ["--import", "data:text/javascript;base64," + Buffer.from(preload).toString("base64"),
@@ -919,3 +924,30 @@ test("an unavailable audit directory prevents deletion before the HTTP request",
   assert.match(result.content[0].text, /not sent.*audit log/);
   assert.deepEqual(await requests(), []);
 });
+
+for (const providerSuccess of [true, false]) {
+  const providerReply = providerSuccess ? "confirmed" : "unconfirmed";
+  test(`deletion does not retry when the provider outcome is ${providerReply} and cannot be logged`, async t => {
+    const { call, requests, auditLog } = await connectFixture(t, [{
+      status: providerSuccess ? 200 : 503,
+      body: providerSuccess ? { data: true } : { error: "fixture provider unavailable" },
+      blockAuditOutcome: true,
+    }], { accessMode: "full" });
+    const target = { domainName: "example.org", userId: "42" };
+    const result = await call("inboxeu_delete_mailbox", target);
+    const warning = /audit outcome could not be saved\. Check Inbox\.eu before retrying\./;
+    assert.equal(Boolean(result.isError), !providerSuccess);
+    assert.match(result.content[0].text, warning);
+    if (providerSuccess) {
+      assert.equal(result.structuredContent.success, true);
+      assert.match(result.structuredContent.auditWarning, warning);
+    }
+    assert.deepEqual((await requests()).map(req => [req.method, req.url]), [
+      ["DELETE", apiRoot + "/domains/example.org/mail_users/42"],
+    ]);
+    const entry = JSON.parse(await readFile(auditLog + ".retained", "utf8"));
+    assert.equal(entry.event, "attempt");
+    assert.equal(entry.operation, "inboxeu_delete_mailbox");
+    assert.deepEqual(entry.target, target);
+  });
+}
