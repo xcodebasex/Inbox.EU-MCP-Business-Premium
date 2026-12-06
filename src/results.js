@@ -51,6 +51,23 @@ function publicRecord(record, fields) {
   return result;
 }
 
+function domainResult(data, domainName) {
+  let name;
+  try {
+    name = dnsName(isRecord(data) ? data.name : undefined);
+  } catch {
+    throw unexpectedShape();
+  }
+  if (name !== dnsName(domainName)) {
+    throw new InboxEuError("Inbox.eu did not confirm the requested domain.");
+  }
+  const metadata = { name };
+  for (const field of ["domainId", "status", "quota"]) {
+    if (Number.isSafeInteger(data[field]) && data[field] >= 0) metadata[field] = data[field];
+  }
+  return { data: metadata };
+}
+
 function matchesMailbox(record, { domainName, userId, mailboxEmail }) {
   const ids = [record.id, record.userId].filter(value => value != null);
   const names = [record.email, record.user, record.username].filter(value => value != null && value !== "");
@@ -216,6 +233,8 @@ export function projectResult(name, { status, data: envelope, source }, target =
     case "inboxeu_list_invoices":
       if (!Array.isArray(data)) throw unexpectedShape();
       return { data: data.map(item => publicRecord(item, invoiceFields)) };
+    case "inboxeu_get_domain":
+      return domainResult(data, target.domainName);
     case "inboxeu_get_mailbox":
       return mailboxResult(data, target);
     case "inboxeu_update_profile":

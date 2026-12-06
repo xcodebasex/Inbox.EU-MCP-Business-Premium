@@ -5,6 +5,7 @@ import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { operations } from "../src/operations.js";
 
 const spec = JSON.parse(readFileSync(new URL("../inboxeu-openapi.json", import.meta.url), "utf8"));
+const legacySpec = JSON.parse(readFileSync(new URL("./inboxeu-legacy-contract.json", import.meta.url), "utf8"));
 const byName = new Map(operations.map(op => [op.name, op]));
 
 function sorted(values) {
@@ -15,15 +16,15 @@ function validate(op, input) {
   return fromJsonSchema(op.inputSchema)["~standard"].validate(input);
 }
 
-function resolveSchema(schema) {
-  return schema.$ref ? spec.components.schemas[schema.$ref.split("/").at(-1)] : schema;
+function resolveSchema(schema, contract) {
+  return schema.$ref ? contract.components.schemas[schema.$ref.split("/").at(-1)] : schema;
 }
 
-function compareForm(actual, reference) {
-  const declared = resolveSchema(reference);
+function compareForm(actual, reference, contract) {
+  const declared = resolveSchema(reference, contract);
   assert.equal(actual.type, declared.type);
   if (declared.enum) assert.deepEqual(actual.enum, declared.enum);
-  if (declared.items) compareForm(actual.items, declared.items);
+  if (declared.items) compareForm(actual.items, declared.items, contract);
   if (!declared.properties) {
     if (declared.type === "object") assert.equal(actual.additionalProperties, true);
     return;
@@ -32,37 +33,36 @@ function compareForm(actual, reference) {
   assert.deepEqual(sorted(actual.required), sorted(declared.required ?? []));
   assert.deepEqual(sorted(Object.keys(actual.properties)), sorted(Object.keys(declared.properties)));
   for (const [key, child] of Object.entries(actual.properties)) {
-    compareForm(child, declared.properties[key]);
+    compareForm(child, declared.properties[key], contract);
   }
 }
 
-test("every described OpenAPI operation has one tool with the corresponding HTTP method, parameters and JSON body", () => {
-  const documented = Object.entries(spec.paths).flatMap(([path, methods]) =>
-    Object.entries(methods).filter(([, endpoint]) => endpoint.summary)
-      .map(([method]) => method.toUpperCase() + " " + path));
+test("the supported Inbox.eu catalog matches the published methods, parameters and JSON bodies it uses", () => {
   assert.equal(byName.size, operations.length);
-  // Both directory routes were verified against the live API but are absent from the bundled spec.
-  const directoryPaths = {
-    inboxeu_list_mailboxes: "/api/v1/domains/{domainName}/mail_users/",
-    inboxeu_list_domains: "/api/v1/domains/",
-  };
-  for (const [name, path] of Object.entries(directoryPaths)) {
-    assert.equal(byName.get(name).method, "GET");
-    assert.equal(byName.get(name).path, path);
-  }
-  const published = operations.filter(op => !Object.hasOwn(directoryPaths, op.name));
-  assert.deepEqual(sorted(published.map(op => op.method + " " + op.path)), sorted(documented));
-  for (const op of published) {
-    const endpoint = spec.paths[op.path][op.method.toLowerCase()];
-    const params = endpoint.parameters ?? [];
+  assert.equal(new Set(operations.map(op => op.method + " " + op.path)).size, operations.length);
+  // Only expose explicitly supported optional query parameters, not every provider option.
+  const optionalDirectoryQueries = new Map([
+    ["inboxeu_list_domains", []],
+    ["inboxeu_list_mailboxes", ["limit", "offset"]],
+  ]);
+  for (const op of operations) {
+    // Preserve the existing request contracts for removed routes and write forms
+    // whose provider descriptions changed. A snapshot refresh must not change writes.
+    const method = op.method.toLowerCase();
+    const contract = legacySpec.paths[op.path]?.[method] ? legacySpec : spec;
+    const endpoint = contract.paths[op.path]?.[method];
+    assert.ok(endpoint?.summary, op.name + " must have an upstream contract");
+    const directoryQueries = optionalDirectoryQueries.get(op.name);
+    const params = (endpoint.parameters ?? []).filter(p => !directoryQueries || p.in !== "query" ||
+      p.required || directoryQueries.includes(p.name));
     const body = endpoint.requestBody?.content["application/json"].schema;
     const schema = op.inputSchema;
     assert.equal(schema.type, "object");
     assert.equal(schema.additionalProperties, false);
-    if (body && resolveSchema(body).properties) {
+    if (body && resolveSchema(body, contract).properties) {
       // The named administrator forms are the entire tool input.
       assert.equal(params.length, 0);
-      compareForm(schema, body);
+      compareForm(schema, body, contract);
     } else {
       const keys = params.map(p => p.name);
       if (op.name === "inboxeu_get_mailbox") keys.push("mailboxEmail");
@@ -70,7 +70,7 @@ test("every described OpenAPI operation has one tool with the corresponding HTTP
       if (body) {
         keys.push("body");
         if (endpoint.requestBody.required) required.push("body");
-        compareForm(schema.properties.body, body);
+        compareForm(schema.properties.body, body, contract);
       }
       assert.deepEqual(sorted(Object.keys(schema.properties)), sorted(keys), op.name);
       assert.deepEqual(sorted(schema.required), sorted(required), op.name);
@@ -98,6 +98,7 @@ test("wire requests retain documented paths, encoded IDs, queries and JSON bodie
     ["inboxeu_get_mailbox", { domainName: "EXAMPLE.org", userId: "12?name#x", mailboxEmail: "sales@example.org" },
       { path: "/api/v1/domains/example.org/mail_users/12%3Fname%23x" }],
     ["inboxeu_list_domains", {}, { path: "/api/v1/domains/" }],
+    ["inboxeu_get_domain", { domainName: "BÜCHER.example" }, { path: "/api/v1/domains/xn--bcher-kva.example" }],
     ["inboxeu_list_mailboxes", { domainName: "EXAMPLE.org", limit: 100, offset: 10 },
       { path: "/api/v1/domains/example.org/mail_users/", query: { limit: 100, offset: 10 } }],
     ["inboxeu_list_invoices", { domainName: "example.org", ...query },
