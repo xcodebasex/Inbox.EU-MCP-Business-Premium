@@ -875,6 +875,50 @@ test("partial results and an inconclusive token check have readable text and str
   assert.doesNotMatch(JSON.stringify(check), /httpStatus|\b200\b|fixture-token/);
 });
 
+test("contradictory mailbox creation replies are logged as unconfirmed without retrying", async t => {
+  const one = { user: "fixture-one" };
+  const two = { user: "fixture-two" };
+  const created = { id: 42, success: true };
+  const failed = { success: false, error: "private provider detail" };
+  const cases = [
+    { body: [one], reply: [created, failed], status: "unconfirmed" },
+    { body: [one], reply: { created: [created], failed: [failed] }, status: "unconfirmed" },
+    { body: [one, two], reply: [created, { userId: "42", success: true }], status: "unconfirmed" },
+    { body: [one, two], reply: [created, failed], status: "partial", text: "1 created, 1 failed, 0 unconfirmed." },
+    { body: [one, two], reply: [created], status: "partial", text: "1 created, 0 failed, 1 unconfirmed." },
+    { body: [one, two], reply: [{ success: true }, { success: true }], status: "confirmed" },
+  ];
+  const { call, requests, auditLog } = await connectFixture(t,
+    cases.map(({ reply }) => ({ body: { data: reply } })), { accessMode: "full" });
+  for (const [index, { body, status, text }] of cases.entries()) {
+    const result = await call("inboxeu_create_mailboxes", { domainName: "example.org", body });
+    assert.equal(Boolean(result.isError), status === "unconfirmed");
+    if (status === "unconfirmed") {
+      assert.equal(result.content[0].text, "The change may have been applied. Check Inbox.eu before retrying.");
+      assert.equal(result.structuredContent, undefined);
+    } else if (text) {
+      assert.equal(result.content[0].text, text);
+    } else {
+      assert.equal(resultData(result).summary.succeeded, 2);
+    }
+    const sent = await requests();
+    assert.equal(sent.length, index + 1);
+    assert.deepEqual([sent[index].method, sent[index].url, sent[index].body],
+      ["POST", apiRoot + "/domains/example.org/mail_users/multi", body]);
+  }
+  const raw = await readFile(auditLog, "utf8");
+  assert.doesNotMatch(raw, /private provider detail|fixture-one|fixture-two/);
+  const events = raw.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, cases.length * 2);
+  for (const [index, { status }] of cases.entries()) {
+    const [attempt, outcome] = events.slice(index * 2, index * 2 + 2);
+    assert.equal(attempt.event, "attempt");
+    assert.equal(outcome.event, "outcome");
+    assert.equal(outcome.actionId, attempt.actionId);
+    assert.equal(outcome.status, status);
+  }
+});
+
 test("the action audit records targets and outcomes but no secrets, request bodies or read actions", async t => {
   const { call, auditLog } = await connectFixture(t, [
     { body: { data: { id: "42" } } },
