@@ -187,188 +187,6 @@
                         "Bearer": []
                     }
                 ]
-            },
-            "put": {
-                "tags": [
-                    "Domain Admin"
-                ],
-                "operationId": "put_v1_domain_admin_get",
-                "parameters": [
-                    {
-                        "name": "domainAdmin",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "responses": {
-                    "default": {
-                        "description": ""
-                    }
-                },
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ]
-            },
-            "post": {
-                "tags": [
-                    "Domain Admin"
-                ],
-                "operationId": "post_v1_domain_admin_get",
-                "parameters": [
-                    {
-                        "name": "domainAdmin",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "responses": {
-                    "default": {
-                        "description": ""
-                    }
-                },
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ]
-            },
-            "delete": {
-                "tags": [
-                    "Domain Admin"
-                ],
-                "operationId": "delete_v1_domain_admin_get",
-                "parameters": [
-                    {
-                        "name": "domainAdmin",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "responses": {
-                    "default": {
-                        "description": ""
-                    }
-                },
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ]
-            },
-            "options": {
-                "tags": [
-                    "Domain Admin"
-                ],
-                "operationId": "options_v1_domain_admin_get",
-                "parameters": [
-                    {
-                        "name": "domainAdmin",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "responses": {
-                    "default": {
-                        "description": ""
-                    }
-                },
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ]
-            },
-            "head": {
-                "tags": [
-                    "Domain Admin"
-                ],
-                "operationId": "head_v1_domain_admin_get",
-                "parameters": [
-                    {
-                        "name": "domainAdmin",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "responses": {
-                    "default": {
-                        "description": ""
-                    }
-                },
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ]
-            },
-            "patch": {
-                "tags": [
-                    "Domain Admin"
-                ],
-                "operationId": "patch_v1_domain_admin_get",
-                "parameters": [
-                    {
-                        "name": "domainAdmin",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "responses": {
-                    "default": {
-                        "description": ""
-                    }
-                },
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ]
-            },
-            "trace": {
-                "tags": [
-                    "Domain Admin"
-                ],
-                "operationId": "trace_v1_domain_admin_get",
-                "parameters": [
-                    {
-                        "name": "domainAdmin",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "responses": {
-                    "default": {
-                        "description": ""
-                    }
-                },
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ]
             }
         },
         "/api/v1/me/": {
@@ -647,6 +465,505 @@
                 ]
             }
         },
+        "/api/v1/domains/": {
+            "get": {
+                "tags": [
+                    "Domain"
+                ],
+                "summary": "Return all domains",
+                "operationId": "get_v1_domain_list",
+                "parameters": [
+                    {
+                        "name": "domain_name",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "domain_name_like",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Returned when successful",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/DomainName"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            },
+            "post": {
+                "tags": [
+                    "Domain"
+                ],
+                "summary": "Create new domain",
+                "operationId": "post_v1_domain_create",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DomainNameForm"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Successfully added domain name",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {}
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Form validation error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string"
+                                        },
+                                        "errorMessages": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/domains/{domainName}": {
+            "get": {
+                "tags": [
+                    "Domain"
+                ],
+                "summary": "Get info about domain",
+                "operationId": "get_v1_domain_get",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Returned when successful",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/components/schemas/DomainName"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            },
+            "delete": {
+                "tags": [
+                    "Domain"
+                ],
+                "summary": "Delete domain",
+                "operationId": "delete_v1_domain_delete",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Returned when successful",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {}
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/domains/{domainName}/validation/list": {
+            "get": {
+                "tags": [
+                    "Domain Validation"
+                ],
+                "summary": "List domain validations",
+                "operationId": "get_v1_domain_validation_list",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Returned when successful",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/DomainValidation"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/domains/{domainName}/validation/validate": {
+            "get": {
+                "tags": [
+                    "Domain Validation"
+                ],
+                "summary": "Check if domain is validated",
+                "operationId": "get_v1_domain_validation_validate",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Returned when validation was attempted. data property will have:\n                     *      null (not validated),\n                     *      1 (file validation),\n                     *      2 (DNS TXT validation),\n                     *      3 (DNS NS validation),\n                     *      4 (MX validation)\"\n                 ",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {}
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/domains/{domainName}/mail_users/": {
+            "get": {
+                "tags": [
+                    "Mailbox users"
+                ],
+                "summary": "Return mailbox users",
+                "operationId": "get_v1_mail_users_list",
+                "parameters": [
+                    {
+                        "name": "user",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "user_like",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "forename",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "forename_like",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "surname",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "surname_like",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "role_id",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "sort",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Returned when successful",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {}
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            },
+            "post": {
+                "tags": [
+                    "Mailbox users"
+                ],
+                "summary": "Create new mail user",
+                "operationId": "post_v1_mail_users_create",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ApiMailUser"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Successfully created mailbox user",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "integer"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Form validation error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string"
+                                        },
+                                        "errorMessages": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
         "/api/v1/domains/{domainName}/mail_users/{userId}": {
             "get": {
                 "tags": [
@@ -884,180 +1201,6 @@
                 ]
             }
         },
-        "/api/v1/domains/{domainName}/mail_users/{userId}/impersonation/impersonate": {
-            "post": {
-                "tags": [
-                    "Mailbox users"
-                ],
-                "summary": "Create impersonation token which can be used to login to mailbox user",
-                "operationId": "post_v1_mail_users_impersonation_impersonate",
-                "parameters": [
-                    {
-                        "name": "domainName",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    },
-                    {
-                        "name": "userId",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "requestBody": {
-                    "required": true,
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/ApiMailUser"
-                            }
-                        }
-                    }
-                },
-                "responses": {
-                    "201": {
-                        "description": "Successfully created mailbox user",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "properties": {
-                                        "data": {
-                                            "type": "array",
-                                            "items": {
-                                                "properties": {}
-                                            }
-                                        }
-                                    },
-                                    "type": "object"
-                                }
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Form validation error",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "properties": {
-                                        "error": {
-                                            "type": "string"
-                                        },
-                                        "errorMessages": {
-                                            "type": "array",
-                                            "items": {
-                                                "type": "string"
-                                            }
-                                        }
-                                    },
-                                    "type": "object"
-                                }
-                            }
-                        }
-                    }
-                },
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ]
-            }
-        },
-        "/api/v1/domains/{domainName}/mail_users/{userId}/impersonation/validate": {
-            "post": {
-                "tags": [
-                    "Mailbox users"
-                ],
-                "summary": "Check if impersonation token is valid",
-                "operationId": "post_v1_mail_users_impersonation_validate",
-                "parameters": [
-                    {
-                        "name": "impersonationToken",
-                        "in": "query",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    },
-                    {
-                        "name": "domainName",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    },
-                    {
-                        "name": "userId",
-                        "in": "path",
-                        "required": true,
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                ],
-                "requestBody": {
-                    "required": true,
-                    "content": {
-                        "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/ApiMailUser"
-                            }
-                        }
-                    }
-                },
-                "responses": {
-                    "200": {
-                        "description": "Returned when successful",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "properties": {
-                                        "data": {
-                                            "type": "array",
-                                            "items": {
-                                                "properties": {}
-                                            }
-                                        }
-                                    },
-                                    "type": "object"
-                                }
-                            }
-                        }
-                    },
-                    "400": {
-                        "description": "Form validation error",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "properties": {
-                                        "error": {
-                                            "type": "string"
-                                        },
-                                        "errorMessages": {
-                                            "type": "array",
-                                            "items": {
-                                                "type": "string"
-                                            }
-                                        }
-                                    },
-                                    "type": "object"
-                                }
-                            }
-                        }
-                    }
-                },
-                "security": [
-                    {
-                        "Bearer": []
-                    }
-                ]
-            }
-        },
         "/api/v1/domains/{domainName}/mail_users/{userId}/details": {
             "post": {
                 "tags": [
@@ -1088,7 +1231,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/MailUserDetails"
+                                "$ref": "#/components/schemas/MailUserDetailsForm"
                             }
                         }
                     }
@@ -1207,6 +1350,50 @@
                         }
                     }
                 }
+            }
+        },
+        "/api/v1/domains/{domainName}/domain_admins/": {
+            "get": {
+                "tags": [
+                    "Domain Admin"
+                ],
+                "summary": "Return all admins for the current domain",
+                "operationId": "get_v1_domain_name_admin_list",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Returned when successful",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/DomainAdmin"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
             }
         },
         "/api/v1/domains/{domainName}/domain_admins/{domainAdmin}": {
@@ -1392,16 +1579,16 @@
                 ]
             }
         },
-        "/api/v1/domain_find/{hostName}": {
+        "/api/v1/domains/{domainName}/dnslookup/": {
             "get": {
                 "tags": [
-                    "Domain Find"
+                    "Dns Lookup"
                 ],
-                "summary": "Check if domain already exists in DB",
-                "operationId": "get_v1_domain_find_get",
+                "summary": "Get All DNS records via DNS lookup",
+                "operationId": "get_v1_domain_list_lookup",
                 "parameters": [
                     {
-                        "name": "hostName",
+                        "name": "domainName",
                         "in": "path",
                         "required": true,
                         "schema": {
@@ -1410,8 +1597,8 @@
                     }
                 ],
                 "responses": {
-                    "404": {
-                        "description": "Domain not found (it means it is available)",
+                    "200": {
+                        "description": "Successfully got list of all DNS records",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1427,9 +1614,596 @@
                                 }
                             }
                         }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/domains/{domainName}/dnslookup/ns": {
+            "get": {
+                "tags": [
+                    "Dns Lookup"
+                ],
+                "summary": "Get NS DNS records",
+                "operationId": "get_v1_domain_get_ns_status",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successfully got list of NS records",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {
+                                                    "valid": {
+                                                        "type": "boolean"
+                                                    },
+                                                    "records": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "properties": {}
+                                                        }
+                                                    }
+                                                },
+                                                "type": "object"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
                     },
-                    "409": {
-                        "description": "Domain already used",
+                    "422": {
+                        "description": "Form validation error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string"
+                                        },
+                                        "errorMessages": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/domains/{domainName}/dnslookup/mx": {
+            "get": {
+                "tags": [
+                    "Dns Lookup"
+                ],
+                "summary": "Get MX DNS records",
+                "operationId": "get_v1_domain_get_mx_status",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successfully got list of MX records",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {
+                                                    "valid": {
+                                                        "type": "boolean"
+                                                    },
+                                                    "records": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "properties": {}
+                                                        }
+                                                    }
+                                                },
+                                                "type": "object"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Form validation error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string"
+                                        },
+                                        "errorMessages": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/domains/{domainName}/dnslookup/txt_spf": {
+            "get": {
+                "tags": [
+                    "Dns Lookup"
+                ],
+                "summary": "Get TXT DNS records",
+                "operationId": "get_v1_domain_get_spf_status",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successfully got list of TXT records",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {
+                                                    "valid": {
+                                                        "type": "boolean"
+                                                    },
+                                                    "records": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "properties": {}
+                                                        }
+                                                    }
+                                                },
+                                                "type": "object"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Form validation error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string"
+                                        },
+                                        "errorMessages": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/domains/{domainName}/dnslookup/ownership_txt": {
+            "get": {
+                "tags": [
+                    "Dns Lookup"
+                ],
+                "summary": "Get TXT DNS records and TXT ownership validation result",
+                "operationId": "get_v1_domain_get_ownership_txt_status",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successfully got list of ownership TXT records",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {
+                                                    "valid": {
+                                                        "type": "boolean"
+                                                    },
+                                                    "records": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "properties": {}
+                                                        }
+                                                    }
+                                                },
+                                                "type": "object"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Form validation error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string"
+                                        },
+                                        "errorMessages": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/domains/{domainName}/dnslookup/mailcname": {
+            "get": {
+                "tags": [
+                    "Dns Lookup"
+                ],
+                "summary": "Get mail CNAME DNS records",
+                "operationId": "get_v1_domain_get_mail_cname_status",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successfully got list of CNAME records",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {
+                                                    "valid": {
+                                                        "type": "boolean"
+                                                    },
+                                                    "records": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "properties": {}
+                                                        }
+                                                    }
+                                                },
+                                                "type": "object"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Form validation error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string"
+                                        },
+                                        "errorMessages": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/domains/{domainName}/dnslookup/txt_dmarc": {
+            "get": {
+                "tags": [
+                    "Dns Lookup"
+                ],
+                "summary": "Get DMARC TXT DNS records",
+                "operationId": "get_v1_domain_get_dmarc_status",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successfully got list of DMARC TXT records",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {
+                                                    "valid": {
+                                                        "type": "boolean"
+                                                    },
+                                                    "records": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "properties": {}
+                                                        }
+                                                    }
+                                                },
+                                                "type": "object"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Form validation error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string"
+                                        },
+                                        "errorMessages": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/domains/{domainName}/dnslookup/cname_dkim": {
+            "get": {
+                "tags": [
+                    "Dns Lookup"
+                ],
+                "summary": "Get CNAME DKIM DNS records",
+                "operationId": "get_v1_domain_get_dkim_status",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successfully got list of CNAME DKIM records",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {
+                                                    "valid": {
+                                                        "type": "boolean"
+                                                    },
+                                                    "records": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "properties": {}
+                                                        }
+                                                    }
+                                                },
+                                                "type": "object"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Form validation error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "error": {
+                                            "type": "string"
+                                        },
+                                        "errorMessages": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/api/v1/domains/{domainName}/dnslookup/srv": {
+            "get": {
+                "tags": [
+                    "Dns Lookup"
+                ],
+                "summary": "Get SRV DNS records",
+                "operationId": "get_v1_domain_get_srv_status",
+                "parameters": [
+                    {
+                        "name": "domainName",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successfully got list of SRV records",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "properties": {
+                                                    "valid": {
+                                                        "type": "boolean"
+                                                    },
+                                                    "records": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "properties": {}
+                                                        }
+                                                    }
+                                                },
+                                                "type": "object"
+                                            }
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Form validation error",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1660,9 +2434,8 @@
                         ]
                     },
                     "euRefId": {
-                        "description": "domain admin from which referred this user",
-                        "type": "string",
-                        "format": "Inbox\\EuModel\\Entity\\Mail\\DomainAdmin id"
+                        "description": "id of domain admin from which referred this user (ignored if not found)",
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -1833,10 +2606,181 @@
                 },
                 "type": "object"
             },
-            "ApiMailUser": {
+            "DomainName": {
+                "required": [
+                    "domainId",
+                    "name",
+                    "addedOn",
+                    "updatedOn",
+                    "validationToken",
+                    "domainValidations"
+                ],
+                "properties": {
+                    "domainId": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/DomainStatusEnum"
+                    },
+                    "company": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/DomainCompany"
+                            }
+                        ]
+                    },
+                    "quota": {
+                        "type": "integer",
+                        "default": 0
+                    },
+                    "addedOn": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "updatedOn": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "validationToken": {
+                        "type": "string"
+                    },
+                    "createdBy": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "domainValidations": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/DomainValidation"
+                        }
+                    },
+                    "bizTransactionFinishDate": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "domainRegistrar": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/DomainRegistrar"
+                            }
+                        ]
+                    },
+                    "personal": {
+                        "type": "boolean",
+                        "default": false
+                    }
+                },
                 "type": "object"
             },
-            "MailUserDetails": {
+            "DomainNameForm": {
+                "required": [
+                    "name"
+                ],
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "mailboxUsernames": {
+                        "description": "list of usernames of mailboxes to create together with domain name",
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "type": "object"
+            },
+            "DomainValidation": {
+                "required": [
+                    "domain",
+                    "type",
+                    "validatedOn"
+                ],
+                "properties": {
+                    "domain": {
+                        "$ref": "#/components/schemas/DomainName"
+                    },
+                    "type": {
+                        "$ref": "#/components/schemas/ValidationTypeEnum"
+                    },
+                    "validatedOn": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "lastSucVal": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "tries": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "status": {
+                        "type": "boolean",
+                        "default": false
+                    }
+                },
+                "type": "object"
+            },
+            "ApiMailUser": {
+                "properties": {
+                    "user": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "password": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "forename": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "surname": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "status": {
+                        "description": "Mailbox status",
+                        "type": "string",
+                        "default": "open",
+                        "enum": [
+                            "open",
+                            "trial",
+                            "closed"
+                        ],
+                        "nullable": true
+                    }
+                },
+                "type": "object"
+            },
+            "MailUserDetailsForm": {
+                "required": [
+                    "contactEmail",
+                    "newUser"
+                ],
+                "properties": {
+                    "contactEmail": {
+                        "type": "string"
+                    },
+                    "newUser": {
+                        "type": "boolean",
+                        "enum": [
+                            true,
+                            false
+                        ]
+                    },
+                    "password": {
+                        "type": "string"
+                    }
+                },
                 "type": "object"
             },
             "BizTransaction": {
@@ -1911,7 +2855,6 @@
             },
             "InviteForm": {
                 "required": [
-                    "email",
                     "user",
                     "hostname"
                 ],
@@ -1924,21 +2867,6 @@
                     },
                     "hostname": {
                         "type": "string"
-                    }
-                },
-                "type": "object"
-            },
-            "DomainNameForm": {
-                "properties": {
-                    "name": {
-                        "type": "string"
-                    },
-                    "mailboxUsernames": {
-                        "description": "list of usernames of mailboxes to create together with domain name",
-                        "type": "array",
-                        "items": {
-                            "type": "string"
-                        }
                     }
                 },
                 "type": "object"
@@ -2022,6 +2950,244 @@
                     1,
                     2
                 ]
+            },
+            "DomainStatusEnum": {
+                "type": "integer",
+                "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                ]
+            },
+            "DomainCompany": {
+                "required": [
+                    "id",
+                    "contactEmail",
+                    "domainNames"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "validated": {
+                        "type": "boolean",
+                        "default": false
+                    },
+                    "name": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "regno": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "countryId": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "address": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "contactName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "contactSurname": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "contactPhone": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "contactEmail": {
+                        "type": "string"
+                    },
+                    "type": {
+                        "$ref": "#/components/schemas/CompanyTypeEnum"
+                    },
+                    "vatnr": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "bankName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "bankCode": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "bankAccount": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "domainNames": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/DomainName"
+                        }
+                    },
+                    "postalCode": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "state": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "city": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "department": {
+                        "default": "billing",
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/DepartmentEnum"
+                            }
+                        ]
+                    }
+                },
+                "type": "object"
+            },
+            "DomainRegistrar": {
+                "required": [
+                    "id",
+                    "addedOn",
+                    "updatedOn"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "domainName": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "domainAdmin": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/DomainAdmin"
+                            }
+                        ]
+                    },
+                    "registrarInfoResponseObj": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/RegistrarInfoResponse"
+                            }
+                        ]
+                    },
+                    "registrarCreateResponse": {
+                        "type": "array",
+                        "items": {},
+                        "nullable": true
+                    },
+                    "paid": {
+                        "type": "boolean",
+                        "default": false
+                    },
+                    "isLocked": {
+                        "type": "boolean",
+                        "default": true
+                    },
+                    "renewMode": {
+                        "$ref": "#/components/schemas/RenewModeEnum"
+                    },
+                    "addedOn": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "updatedOn": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                },
+                "type": "object"
+            },
+            "ValidationTypeEnum": {
+                "type": "integer",
+                "enum": [
+                    1,
+                    2,
+                    3,
+                    4
+                ]
+            },
+            "CompanyTypeEnum": {
+                "type": "string",
+                "enum": [
+                    "person",
+                    "company"
+                ]
+            },
+            "DepartmentEnum": {
+                "type": "string",
+                "enum": [
+                    "admin",
+                    "tech",
+                    "billing"
+                ]
+            },
+            "RegistrarInfoResponse": {
+                "required": [
+                    "available",
+                    "period",
+                    "periodType",
+                    "rawResponse"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "fee": {
+                        "type": "number",
+                        "format": "float",
+                        "nullable": true
+                    },
+                    "currency": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "available": {
+                        "type": "boolean"
+                    },
+                    "reason": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "period": {
+                        "type": "integer"
+                    },
+                    "periodType": {
+                        "type": "string"
+                    },
+                    "rawResponse": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "RenewModeEnum": {
+                "type": "string",
+                "enum": [
+                    "AUTORENEW",
+                    "AUTOEXPIRE",
+                    "AUTODELETE",
+                    "RENEWONCE",
+                    "RENEWONCETHENAUTOEXPIRE",
+                    "RENEWONCETHENAUTODELETE",
+                    "RENEWMONTHLY",
+                    "RENEWQUARTERLY"
+                ]
             }
         },
         "securitySchemes": {
@@ -2052,6 +3218,12 @@
             "name": "2FA auth"
         },
         {
+            "name": "Domain"
+        },
+        {
+            "name": "Domain Validation"
+        },
+        {
             "name": "Mailbox users"
         },
         {
@@ -2064,7 +3236,7 @@
             "name": "Invoices"
         },
         {
-            "name": "Domain Find"
+            "name": "Dns Lookup"
         },
         {
             "name": "Email"
