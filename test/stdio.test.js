@@ -875,6 +875,46 @@ test("partial results and an inconclusive token check have readable text and str
   assert.doesNotMatch(JSON.stringify(check), /httpStatus|\b200\b|fixture-token/);
 });
 
+test("profile updates do not confirm explicit failures inside a successful HTTP response", async t => {
+  const cases = [
+    { data: { success: false }, expected: "unconfirmed" },
+    { data: { error: "fixture-private-error" }, expected: "unconfirmed" },
+    { data: { success: true, errorMessages: ["fixture-private-error"] }, expected: "unconfirmed" },
+    { data: {}, expected: "confirmed" },
+    { data: { token: "fixture-private-token" }, expected: "confirmed" },
+  ];
+  const { call, requests, auditLog } = await connectFixture(t,
+    cases.map(({ data }) => ({ status: 200, body: { data } })), { accessMode: "full" });
+  const body = { language: "lv" };
+  for (const [index, { expected }] of cases.entries()) {
+    const result = await call("inboxeu_update_profile", body);
+    if (expected === "unconfirmed") {
+      assert.equal(result.isError, true);
+      assert.equal(result.content[0].text, "The change may have been applied. Check Inbox.eu before retrying.");
+      assert.equal(result.structuredContent, undefined);
+    } else {
+      assert.deepEqual(resultData(result), { success: true });
+    }
+    const sent = await requests();
+    assert.equal(sent.length, index + 1);
+    assert.deepEqual([sent[index].method, sent[index].url, sent[index].body],
+      ["PUT", apiRoot + "/me/", body]);
+  }
+  const raw = await readFile(auditLog, "utf8");
+  assert.doesNotMatch(raw, /fixture-private-error|fixture-private-token|stdio-test-key/);
+  const events = raw.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, cases.length * 2);
+  for (const [index, { expected }] of cases.entries()) {
+    const [attempt, outcome] = events.slice(index * 2, index * 2 + 2);
+    assert.equal(attempt.event, "attempt");
+    assert.equal(attempt.operation, "inboxeu_update_profile");
+    assert.deepEqual(attempt.target, { account: "current_administrator" });
+    assert.equal(outcome.event, "outcome");
+    assert.equal(outcome.actionId, attempt.actionId);
+    assert.equal(outcome.status, expected);
+  }
+});
+
 test("the action audit records targets and outcomes but no secrets, request bodies or read actions", async t => {
   const { call, auditLog } = await connectFixture(t, [
     { body: { data: { id: "42" } } },

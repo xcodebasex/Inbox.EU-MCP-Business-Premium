@@ -219,7 +219,7 @@ export function projectResult(name, { status, data: envelope, source }, target =
     case "inboxeu_get_mailbox":
       return mailboxResult(data, target);
     case "inboxeu_update_profile":
-      return writeResult(isRecord(data));
+      return writeResult(isRecord(data) && reportedOutcome(data) !== "failed");
     case "inboxeu_delete_profile":
     case "inboxeu_delete_mailbox":
       if (typeof data !== "boolean") throw unexpectedWriteShape();
