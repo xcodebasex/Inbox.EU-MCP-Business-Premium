@@ -8,11 +8,13 @@ function project(tool, data) {
 
 test("mailbox output accepts individual and tabular records and discards unknown fields", () => {
   const account = { id: 8, email: "mail@example.org", recoveryCodes: ["private"], quota: { token: "private" } };
+  const lookup = data => projectResult("inboxeu_get_mailbox", { status: 200, data: { data } },
+    { domainName: "example.org", userId: "8" });
   const visible = { id: 8, email: "mail@example.org" };
-  assert.deepEqual(project("inboxeu_get_mailbox", account), { data: visible });
-  assert.deepEqual(project("inboxeu_get_mailbox", [account]), { data: [visible] });
-  assert.deepEqual(project("inboxeu_get_mailbox", []), { data: [] });
-  assert.throws(() => project("inboxeu_get_mailbox", { recoveryCodes: ["private"] }));
+  assert.deepEqual(lookup(account), { data: visible });
+  assert.deepEqual(lookup([account]), { data: [visible] });
+  assert.deepEqual(lookup([]), { data: [] });
+  assert.throws(() => lookup({ recoveryCodes: ["private"] }));
 });
 
 test("address lookups confirm the returned mailbox and expose only public metadata", () => {

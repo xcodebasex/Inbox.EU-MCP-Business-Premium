@@ -65,8 +65,28 @@ function matchesMailbox(record, { domainName, userId, mailboxEmail }) {
   }
 }
 
+function contradictsMailboxTarget(record, { domainName, userId }) {
+  for (const id of [record.id, record.userId]) {
+    if (id == null) continue;
+    if ((typeof id !== "string" && !Number.isSafeInteger(id)) || String(id) !== userId) return true;
+  }
+  if (record.domainName == null) return false;
+  try {
+    return dnsName(record.domainName) !== dnsName(domainName);
+  } catch {
+    return true;
+  }
+}
+
 function mailboxResult(data, target) {
-  const rows = (Array.isArray(data) ? data : [data]).map(item => publicRecord(item, mailboxFields));
+  const records = Array.isArray(data) ? data : [data];
+  const rows = records.map(item => publicRecord(item, mailboxFields));
+  // The by-ID schema does not promise identity fields. Missing fields are not proof,
+  // but preserve legacy replies unless the response contradicts a single-record lookup.
+  if (!target.mailboxEmail && (records.length > 1 ||
+      records.some(record => contradictsMailboxTarget(record, target)))) {
+    throw new InboxEuError("Inbox.eu did not confirm the requested mailbox. Check the domain and internal ID.");
+  }
   if (target.mailboxEmail) {
     if (rows.length !== 1 || !matchesMailbox(rows[0], target)) {
       throw new InboxEuError("Inbox.eu did not confirm the requested mailbox. Check the address and internal ID.");
