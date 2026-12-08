@@ -313,6 +313,39 @@ test("read-only mailbox lookup takes both path parameters from the configured fi
   ]);
 });
 
+test("direct mailbox lookup rejects contradictory records without disclosing them", async t => {
+  const match = { id: "0042", userId: "0042", domainName: "EXAMPLE.ORG", user: "office" };
+  const accepted = [match, [match], [{ user: "legacy" }], []];
+  const rejected = [
+    [{ userId: "42", user: "fixture-private-wrong-mailbox" }],
+    { ...match, userId: "42" },
+    { ...match, domainName: "fixture-private.example" },
+    [{ ...match, id: "42" }, match],
+    { ...match, id: { value: "0042" } },
+  ];
+  const { call, requests } = await connectFixture(t,
+    [...accepted, ...rejected, { id: 42, userId: "42", user: "office" }]
+      .map(data => ({ body: { data } })));
+  const args = { domainName: "example.org", userId: "0042" };
+  for (const data of accepted) {
+    assert.deepEqual(resultData(await call("inboxeu_get_mailbox", args)), { data });
+  }
+  for (const _ of rejected) {
+    const result = await call("inboxeu_get_mailbox", args);
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, "Inbox.eu did not confirm the requested mailbox. Check the domain and internal ID.");
+    assert.equal(result.structuredContent, undefined);
+    assert.doesNotMatch(JSON.stringify(result), /fixture-private/);
+  }
+  assert.equal(resultData(await call("inboxeu_get_mailbox", { ...args, userId: "42" })).data.id, 42);
+  assert.deepEqual((await requests()).map(req => [req.method, req.url]), [
+    ...Array.from({ length: accepted.length + rejected.length }, () => [
+      "GET", apiRoot + "/domains/example.org/mail_users/0042",
+    ]),
+    ["GET", apiRoot + "/domains/example.org/mail_users/42"],
+  ]);
+});
+
 test("a single listed domain supplies the domain for a read without exposing its name in the catalog", async t => {
   const domain = "bücher.example";
   const { client, call, requests } = await connectFixture(t, [{ status: 404, body: { data: [] } }], {
