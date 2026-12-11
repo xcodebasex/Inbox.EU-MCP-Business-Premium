@@ -215,7 +215,7 @@ export const operations = [
     "DELETE", "/api/v1/me/two_factor/"),
   route("inboxeu_update_mailbox", "Update a domain mailbox account with the supplied ApiMailUser object.",
     "PUT", mailboxPath, mailboxParams, { body: mailboxBody }),
-  route("inboxeu_delete_mailbox", "Delete the named mailbox user from the specified domain.",
+  route("inboxeu_delete_mailbox", "Delete a mailbox. Supply the verified domainName and internal userId; configured defaults are not used.",
     "DELETE", mailboxPath, mailboxParams),
   route("inboxeu_create_mailboxes", "Create multiple mailbox accounts on a domain using an array of ApiMailUser objects.",
     "POST", "/api/v1/domains/{domainName}/mail_users/multi", { domainName: hostname },

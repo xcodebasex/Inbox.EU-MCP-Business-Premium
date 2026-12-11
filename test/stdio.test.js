@@ -204,11 +204,61 @@ for (const [era, mode] of [["legacy", "legacy"], ["modern", { pin: "2026-07-28" 
     assert.deepEqual(await requests(), []);
   });
 
-  test(`${era} gives a client without form support a question and the argument for retrying`, async t => {
-    const { call, requests } = await connectFixture(t, [], {
-      accessMode: "full", mode, capabilities: { elicitation: { url: {} } },
+  test(`${era} requires a deletion target even when a mailbox is configured`, async t => {
+    const domainName = "primary.example";
+    const userId = "007";
+    const answers = [
+      { action: "accept", content: { domainName } },
+      { action: "cancel" },
+      { action: "accept", content: { domainName } },
+      { action: "accept", content: { userId } },
+    ];
+    const forms = [];
+    const { call, requests, auditLog } = await connectFixture(t, [{ body: { data: true } }], {
+      accessMode: "full", mode, defaults: {
+        INBOXEU_DOMAIN_NAME: domainName,
+        INBOXEU_USER_ID: userId,
+        INBOXEU_DOMAINS: JSON.stringify({ [domainName]: [userId], "other.example": ["008"] }),
+      },
+      onElicit: async form => {
+        forms.push(form);
+        assert.deepEqual(await requests(), []);
+        await assert.rejects(readFile(auditLog, "utf8"), { code: "ENOENT" });
+        return answers.shift();
+      },
     });
-    for (const [args, field] of [[{}, "domainName"], [{ domainName: "team.example" }, "userId"]]) {
+    const first = await call("inboxeu_delete_mailbox");
+    assert.equal(first.isError, true);
+    assert.deepEqual(await requests(), []);
+    await assert.rejects(readFile(auditLog, "utf8"), { code: "ENOENT" });
+    assert.deepEqual(resultData(await call("inboxeu_delete_mailbox")), { success: true });
+    assert.equal(forms.length, 4);
+    ["domainName", "userId", "domainName", "userId"].forEach((field, i) => assertTargetForm(forms[i], field));
+    assert.deepEqual((await requests()).map(({ method, url }) => [method, url]), [
+      ["DELETE", apiRoot + "/domains/primary.example/mail_users/007"],
+    ]);
+    const entries = (await readFile(auditLog, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+    assert.equal(entries.length, 2);
+    const [attempt, outcome] = entries;
+    assert.deepEqual(attempt.target, { domainName, userId });
+    assert.equal(attempt.event, "attempt");
+    assert.equal(outcome.event, "outcome");
+    assert.equal(outcome.actionId, attempt.actionId);
+    assert.equal(outcome.status, "confirmed");
+  });
+
+  test(`${era} gives a client without form support a question and the argument for retrying`, async t => {
+    const { call, requests, auditLog } = await connectFixture(t, [{ body: { data: { id: "007" } } }], {
+      accessMode: "full", mode, capabilities: { elicitation: { url: {} } }, defaults: {
+        INBOXEU_DOMAIN_NAME: "primary.example",
+        INBOXEU_USER_ID: "007",
+        INBOXEU_DOMAINS: '{"primary.example":["007"],"team.example":["008"]}',
+      },
+    });
+    for (const [args, field] of [
+      [{}, "domainName"], [{ userId: "007" }, "domainName"],
+      [{ domainName: "primary.example" }, "userId"], [{ domainName: "team.example" }, "userId"],
+    ]) {
       const result = await call("inboxeu_delete_mailbox", args);
       assert.equal(result.isError, true);
       assert.match(result.content[0].text, /\?/);
@@ -216,6 +266,11 @@ for (const [era, mode] of [["legacy", "legacy"], ["modern", { pin: "2026-07-28" 
       assert.match(result.content[0].text, /retry|again/i);
     }
     assert.deepEqual(await requests(), []);
+    await assert.rejects(readFile(auditLog, "utf8"), { code: "ENOENT" });
+    assert.deepEqual(resultData(await call("inboxeu_get_mailbox")), { data: { id: "007" } });
+    assert.deepEqual((await requests()).map(({ method, url }) => [method, url]), [
+      ["GET", apiRoot + "/domains/primary.example/mail_users/007"],
+    ]);
   });
 }
 
