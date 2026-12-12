@@ -2,11 +2,11 @@
 
 [Russian-language guide](./README.ru.md)
 
-Use this local Model Context Protocol (MCP) server to manage Inbox.eu Business Premium domains and mailboxes. It starts in `read-only` mode with eleven tools for checking access and looking up administrators, mailboxes, and invoices. Switch to `full` to enable all 25 tools, including mailbox updates, account deletion, and email invitations. Your Inbox.eu API key determines which operations the service allows.
+Use this local Model Context Protocol (MCP) server to manage Inbox.eu Business Premium domains and mailboxes. It starts in `read-only` mode with twelve tools for checking access and looking up domains, administrators, mailboxes, and invoices. Switch to `full` to enable all 26 tools, including mailbox updates, account deletion, and email invitations. Your Inbox.eu API key determines which operations the service allows.
 
 The server requires **Node.js 22 or later**. Your MCP client starts it as a local process and communicates over `stdio`. The server sends API requests over HTTPS to `https://api.inbox.eu` and verifies the TLS certificate.
 
-The contract tests use version 1.0.0 of the Inbox.eu API specification, saved on November 22, 2026. At runtime, the server calls the live API. [Bundled OpenAPI specification](./inboxeu-openapi.json) · [Upstream specification](https://api.inbox.eu/api/v1/doc.json)
+The contract tests use version 1.0.0 of the Inbox.eu API specification, retrieved on December 6, 2026. At runtime, the server calls the live API. [Bundled OpenAPI specification](./inboxeu-openapi.json) · [Upstream specification](https://api.inbox.eu/api/v1/doc.json)
 
 ## Install and run locally
 
@@ -70,7 +70,7 @@ In Windows PowerShell, you can use `npm.cmd run plugin:desktop`.
 
 1. Restart ChatGPT Desktop and open the project folder in **Work** mode.
 2. Open **Plugins**, choose **Inbox.eu Local** from the marketplace selector, and install **Inbox.eu Business**. [OpenAI’s local marketplace guide](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually)
-3. In a new local **Work** chat in the project, type `@Inbox.eu` and select **Inbox.eu Business** under **Plugins**. Ask “Call `inboxeu_check_auth` with `{}`.” A valid key returns `{"authenticated":true}`. To check the installation before adding a key, ask for the list of Inbox.eu tools. The default `read-only` mode exposes eleven. [Selecting a plugin in Work](https://learn.chatgpt.com/docs/build-plugins#using-a-plugin)
+3. In a new local **Work** chat in the project, type `@Inbox.eu` and select **Inbox.eu Business** under **Plugins**. Ask “Call `inboxeu_check_auth` with `{}`.” A valid key returns `{"authenticated":true}`. To check the installation before adding a key, ask for the list of Inbox.eu tools. The default `read-only` mode exposes twelve. [Selecting a plugin in Work](https://learn.chatgpt.com/docs/build-plugins#using-a-plugin)
 
 The plugin runs `node` from your system PATH and launches the existing `src/index.js`. The server reads the original `.env` beside `package.json`. Tool results returned to ChatGPT can include mailbox data. If you move the project, rerun the preparation command from its new folder and reinstall the plugin. If ChatGPT cannot find Node.js, add it to your PATH and restart the desktop app.
 
@@ -86,7 +86,13 @@ npm run plugin:desktop
 
 If you use an existing ChatGPT connection through a Secure MCP Tunnel, restart the tunnel client that launches this server. In the plugin settings in ChatGPT, select **Refresh tools**. Confirm that `inboxeu_list_mailboxes` appears in the read tools.
 
-If you installed from a ZIP, extract the new version, place your existing `.env` beside its `package.json`, and run the two npm commands above in that folder.
+If you installed from a ZIP, extract the new version into a separate folder. Stop the old MCP server (quit ChatGPT Desktop and stop the tunnel client if it runs the server) before copying any files.
+
+- For the default setup, copy your existing `.env` beside the new `package.json`. If you used full mode, also copy the entire `.inboxeu-audit` directory from beside the old `.env` to beside the new one. The new server can then continue the same action history.
+- If you use `--env-file`, the [action log](#local-action-audit) lives beside that file. If you reuse the same file at the same path, leave the log there. If you move the file, keep the log beside it.
+- If the destination already has an audit log, do not overwrite it. Keep both versions separately in private storage. Keep the same restricted access for the copied files.
+
+Run the two npm commands above in the new folder.
 
 Fully quit ChatGPT Desktop, reopen the updated project in **Work**, and reinstall **Inbox.eu Business** from **Inbox.eu Local**. This replaces the older server process, which could keep using an empty key even in a new chat. The preparation command writes the machine-specific `plugins/inboxeu-business/mcp.json`. Your key stays in the project's `.env`.
 
@@ -109,7 +115,7 @@ In a client that supports local MCP servers, add a server named `inboxeu`, choos
 
 On Windows, a path such as `C:/Projects/Inbox.EU-MCP-Business-Premium/src/index.js` works. If your client cannot find `node`, use the absolute path to the executable. You can find it with `(Get-Command node).Source` in PowerShell or `command -v node` on macOS and Linux.
 
-Restart the connection and open the client's tool list (`tools/list`). In `read-only` mode you should see eleven tools, even before adding a key. To verify the key itself, call `inboxeu_check_auth` with `{}`. A valid key returns `{"authenticated":true}`.
+Restart the connection and open the client's tool list (`tools/list`). In `read-only` mode you should see twelve tools, even before adding a key. To verify the key itself, call `inboxeu_check_auth` with `{}`. A valid key returns `{"authenticated":true}`.
 
 All `INBOXEU_*` settings come from one file. The default is `.env` beside `package.json`, regardless of the client's working directory. To keep it elsewhere, pass the absolute path with `--env-file`.
 
@@ -122,7 +128,7 @@ Set `INBOXEU_MODE` in `.env` and restart the server after a change.
 | Mode | Tools available |
 | --- | --- |
 | `read-only` (default) | Eleven read tools. The server rejects a direct call to a write tool before contacting Inbox.eu. |
-| `full` | All 25 tools. Write operations still require the corresponding permissions in Inbox.eu. |
+| `full` | All 26 tools. Write operations still require the corresponding permissions in Inbox.eu. |
 
 To pin a launch to read-only mode and select a private configuration file, run the following command from the project directory, using the path to your file. In a client configuration, append the same options and values to the arguments array as separate strings.
 
@@ -158,7 +164,7 @@ An explicit or configured ID skips directory discovery. The same address check a
 
 `inboxeu_list_mailboxes` and `inboxeu_get_mailbox` use primary mailbox addresses. An address missing from the directory may still receive mail as an alias. In the Inbox.eu Business control panel, open **Aliases** and find the address under **Active aliases**. **Existing user** shows which mailbox receives its mail. The published HTTPS API has no documented alias lookup or management operations, and neither MCP mode offers them. [Inbox.eu API specification](https://api.inbox.eu/api/v1/doc.json)
 
-To delete an entire mailbox, first look it up by its primary address with `inboxeu_get_mailbox`. The verified record is in `data` if it is an object, or `data[0]` if it is a one-element array. Confirm the record's `email` and copy its `id` or `userId` exactly, including any leading zeroes. If you cannot confirm the address or ID, stop. In `full` mode, pass the address's domain as `domainName` and the verified ID as `userId` to `inboxeu_delete_mailbox`. To remove only an alias, use the **Aliases** section in the control panel.
+To delete an entire mailbox, first look it up by its primary address with `inboxeu_get_mailbox`. The verified record is in `data` if it is an object, or `data[0]` if it is a one-element array. Confirm the record's `email` and copy its `id` or `userId` exactly, including any leading zeroes. If you cannot confirm the address or ID, stop. In `full` mode, pass the address's domain as `domainName` and the verified ID as `userId` to `inboxeu_delete_mailbox`. Deletion does not use a configured default domain or mailbox, even if only one mailbox is configured. If a target field is missing, provide it when prompted, or retry with both fields if your client does not support forms. To remove only an alias, use the **Aliases** section in the control panel.
 
 ## Setting tool arguments in `.env`
 
@@ -224,15 +230,15 @@ When `INBOXEU_DOMAINS` contains entries, the server uses `INBOXEU_IMPERSONATION_
 | `.env` variable | What to enter and where to find it |
 | --- | --- |
 | `INBOXEU_IMPERSONATION_TOKEN` | The sign-in token for one mailbox. Call `inboxeu_create_impersonation_token` with the domain, internal mailbox ID, and an `ApiMailUser` body. Copy `structuredContent.impersonationToken` from the result. For a single check, pass it as the `impersonationToken` argument for the same mailbox. The administrator API key belongs in `INBOXEU_API_KEY`. |
-| `INBOXEU_VALIDATE_IMPERSONATION_TOKEN_BODY` | The `ApiMailUser` JSON object for the validation request. In the API docs, open **Mailbox users** → `POST …/impersonation/validate` → **Request body**. Put the body here and supply the token separately through `INBOXEU_IMPERSONATION_TOKEN`. |
+| `INBOXEU_VALIDATE_IMPERSONATION_TOKEN_BODY` | The `ApiMailUser` JSON object for the validation request. The route is described in the [legacy contract](./test/inboxeu-legacy-contract.json). Put the body here and supply the token separately through `INBOXEU_IMPERSONATION_TOKEN`. |
 | `INBOXEU_VALIDATE_IMPERSONATION_TOKEN_IMPERSONATION_TOKEN` | The MCP server ignores this name. Keep the intended token in a single `INBOXEU_IMPERSONATION_TOKEN` entry, then remove the entry with the longer name. |
 | `INBOXEU_SEND_MAILBOX_DETAILS_BODY` | The `MailUserDetails` JSON object for emailing the details of a created or updated mailbox. In the API docs, open **Send details for mailbox users** → `POST …/details` → **Request body**. Check the recipient address in the prepared request before sending. |
 
-Inbox.eu publishes only the object type for both schemas. To get the field names, including the recipient field for the email, use the body of a successful request to the same endpoint from your integration, or ask `support@inbox.eu` for a sample and include the endpoint and schema name. Put the JSON in single quotes in `.env` and restart the MCP server. [Inbox.eu API docs](https://api.inbox.eu/api/v1/doc/) · [OpenAPI schemas](https://api.inbox.eu/api/v1/doc.json)
+The server passes the legacy request bodies through as objects. For the send-details endpoint the current provider specification describes a named form; existing configurations are unchanged. Use the body your integration has verified for the endpoint. Put the JSON in single quotes in `.env` and restart the MCP server. [Inbox.eu API docs](https://api.inbox.eu/api/v1/doc/) · [OpenAPI schemas](https://api.inbox.eu/api/v1/doc.json)
 
 ## Tools
 
-The eleven read tools call the Inbox.eu Business administration API over HTTPS. The provider describes domain and mailbox listing in its Business API overview. The live API serves the domain list at `GET /api/v1/domains/` and the paged mailbox list at `GET /api/v1/domains/{domainName}/mail_users/`. The published OpenAPI file currently omits these routes. [Inbox.eu Business API overview](https://www.inbox.eu/en/inbox-eu-api/) A successful mailbox lookup confirms that Inbox.eu returned the account. Reading folders or messages and testing mail delivery are outside the scope of this API. [Inbox.eu OpenAPI specification](https://api.inbox.eu/api/v1/doc.json)
+The twelve read tools call the Inbox.eu Business administration API over HTTPS. The provider documents the domain list, domain details and paged mailbox list. The MCP catalog exposes only the routes and parameters it supports. [Inbox.eu Business API overview](https://www.inbox.eu/en/inbox-eu-api/) A successful mailbox lookup confirms that Inbox.eu returned the account. Reading folders or messages and testing mail delivery are outside the scope of this API. [Inbox.eu OpenAPI specification](https://api.inbox.eu/api/v1/doc.json)
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
@@ -242,6 +248,7 @@ The eleven read tools call the Inbox.eu Business administration API over HTTPS. 
 | `inboxeu_get_admin` | `domainAdmin` | Returns an administrator's profile by ID. If Inbox.eu denies the global lookup, the tool checks the configured default or sole domain. Without a default domain it checks the current profile. Either fallback must return the requested ID. |
 | `inboxeu_get_domain_admin` | `domainName`, `domainAdmin` | Returns the administrator's profile for the specified domain. |
 | `inboxeu_list_domains` | None | Returns the names of domains the API key can access in `domains`. |
+| `inboxeu_get_domain` | `domainName` | Returns the canonical domain name and, when available, the provider’s numeric domain ID, status code and quota. Validation tokens and company details are not returned. |
 | `inboxeu_list_mailboxes` | `domainName`, optional `limit` and `offset` | Lists mailbox addresses and internal IDs in the selected domain, with pagination. |
 | `inboxeu_get_mailbox` | `mailboxEmail`, or `domainName` and `userId` | Returns administrative details for one mailbox. An address lookup discovers the internal ID when needed and verifies the identity in the response. |
 | `inboxeu_list_invoices` | `domainName` and optional `limit`, `offset`, `unexpired`, `order_column`, `order_direction` | Returns one page of invoices for the domain. |
@@ -268,7 +275,7 @@ To request the first page of invoices, pass `{"domainName":"example.org","limit"
 | `inboxeu_create_impersonation_token` | `domainName`, `userId`, and an `ApiMailUser` object as `body`. Returns a sign-in token for the specified mailbox. |
 | `inboxeu_validate_impersonation_token` | `domainName`, `userId`, an `ApiMailUser` object as `body`, and the `impersonationToken` string. If the server cannot determine whether the token is valid, it returns `valid: null` and an explanation in `message`. |
 
-Use `tools/list` to inspect argument types and allowed values. Inbox.eu defines `ApiMailUser` and `MailUserDetails` as objects and leaves their fields unspecified. The MCP server sends the supplied JSON as the request body. The mailbox filter update has no published body schema. Seven additional entries for `/domain_admins/{domainAdmin}` contain only an empty `default` response and give no description of their purpose or result. [Inbox.eu OpenAPI specification](https://api.inbox.eu/api/v1/doc.json)
+Use `tools/list` to inspect argument types and allowed values. The MCP server sends the supplied mailbox JSON as the request body. The contract test preserves [legacy request definitions](./test/inboxeu-legacy-contract.json) for the removed availability and impersonation routes and the changed administrator creation, invitation, mailbox, and send-details forms, so the snapshot refresh does not change those tools. The mailbox filter update has no published body schema. Seven additional entries for `/domain_admins/{domainAdmin}` contain only an empty `default` response and give no description of their purpose or result. [Inbox.eu OpenAPI specification](https://api.inbox.eu/api/v1/doc.json)
 
 ### Which emails can I send?
 

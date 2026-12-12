@@ -1,0 +1,319 @@
+{
+  "source": "Inbox.eu OpenAPI 1.0.0, retrieved 2026-11-22",
+  "paths": {
+    "/api/v1/domain_find/{hostName}": {
+      "get": {
+        "summary": "Check if domain already exists in DB",
+        "parameters": [
+          {
+            "name": "hostName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/domains/{domainName}/mail_users/{userId}/impersonation/impersonate": {
+      "post": {
+        "summary": "Create impersonation token which can be used to login to mailbox user",
+        "parameters": [
+          {
+            "name": "domainName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiMailUser"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/domains/{domainName}/mail_users/{userId}/impersonation/validate": {
+      "post": {
+        "summary": "Check if impersonation token is valid",
+        "parameters": [
+          {
+            "name": "impersonationToken",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "domainName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiMailUser"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/domains/{domainName}/mail_users/{userId}/details": {
+      "post": {
+        "summary": "Send details of created/updated mailbox user to another e-mail",
+        "parameters": [
+          {
+            "name": "domainName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MailUserDetails"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/domain_admins/": {
+      "post": {
+        "summary": "Create new admin user with domain name",
+        "requestBody": {
+          "description": "Create new domain admin. isEmailVerified is available only for specific clients.\n              password is not required- if not provided it will be auto-generated and sent to domain admin e-mail.\n              API key is required to use this endpoint.",
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DomainAdminCreateForm"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invite/": {
+      "post": {
+        "summary": "Invite new domain admin to manage provided domain",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteForm"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/domains/{domainName}/mail_users/{userId}": {
+      "put": {
+        "summary": "Update mail user",
+        "parameters": [
+          {
+            "name": "domainName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiMailUser"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/domains/{domainName}/mail_users/multi": {
+      "post": {
+        "summary": "Create multiple e-mail accounts at once",
+        "parameters": [
+          {
+            "name": "domainName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ApiMailUser"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiMailUser": {
+        "type": "object"
+      },
+      "MailUserDetails": {
+        "type": "object"
+      },
+      "DomainAdminCreateForm": {
+        "required": [
+          "email",
+          "language"
+        ],
+        "properties": {
+          "domainName": {
+            "$ref": "#/components/schemas/DomainNameForm"
+          },
+          "email": {
+            "type": "string"
+          },
+          "firstName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
+          "password": {
+            "description": "Not required. If not provided auto-generated password will be sent to admin in welcome e-mail",
+            "type": "string",
+            "format": "password"
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "lv",
+              "ru",
+              "bd",
+              "pk",
+              "id",
+              "es",
+              "lt",
+              "ee",
+              "fr",
+              "de",
+              "ar"
+            ]
+          },
+          "isEmailVerified": {
+            "description": " isEmailVerified is available only for specific clients",
+            "type": "boolean",
+            "enum": [
+              true,
+              false
+            ]
+          },
+          "euRefId": {
+            "description": "domain admin from which referred this user",
+            "type": "string",
+            "format": "Inbox\\EuModel\\Entity\\Mail\\DomainAdmin id"
+          }
+        },
+        "type": "object"
+      },
+      "DomainNameForm": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "mailboxUsernames": {
+            "description": "list of usernames of mailboxes to create together with domain name",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "type": "object"
+      },
+      "InviteForm": {
+        "required": [
+          "email",
+          "user",
+          "hostname"
+        ],
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    }
+  }
+}

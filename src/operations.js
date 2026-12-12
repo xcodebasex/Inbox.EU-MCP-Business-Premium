@@ -160,9 +160,10 @@ export const operations = [
     "GET", "/api/v1/domain_admins/{domainAdmin}", { domainAdmin: identifier }),
   route("inboxeu_get_domain_admin", "Get an administrator associated with a particular domain.",
     "GET", adminPath, adminParams),
-  // Inbox.eu serves these collection routes in addition to the published OpenAPI operations.
   route("inboxeu_list_domains", "List the domain names visible to the configured Inbox.eu API key.",
     "GET", "/api/v1/domains/"),
+  route("inboxeu_get_domain", "Get metadata for a domain accessible to the Inbox.eu API key: its name, ID, status code and quota. Does not expose validation tokens.",
+    "GET", "/api/v1/domains/{domainName}", { domainName: hostname }),
   route("inboxeu_list_mailboxes", "Get a page of mailbox addresses, internal user IDs and statuses for one domain. Use nextOffset to continue.",
     "GET", "/api/v1/domains/{domainName}/mail_users/", { domainName: hostname }, { query: {
       limit: { type: "integer", minimum: 1, maximum: 100, description: "Maximum mailboxes per page. Defaults to 100." },
@@ -215,7 +216,7 @@ export const operations = [
     "DELETE", "/api/v1/me/two_factor/"),
   route("inboxeu_update_mailbox", "Update a domain mailbox account with the supplied ApiMailUser object.",
     "PUT", mailboxPath, mailboxParams, { body: mailboxBody }),
-  route("inboxeu_delete_mailbox", "Delete the named mailbox user from the specified domain.",
+  route("inboxeu_delete_mailbox", "Delete a mailbox. Supply the verified domainName and internal userId; configured defaults are not used.",
     "DELETE", mailboxPath, mailboxParams),
   route("inboxeu_create_mailboxes", "Create multiple mailbox accounts on a domain using an array of ApiMailUser objects.",
     "POST", "/api/v1/domains/{domainName}/mail_users/multi", { domainName: hostname },

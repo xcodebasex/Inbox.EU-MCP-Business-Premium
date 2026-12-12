@@ -51,6 +51,23 @@ function publicRecord(record, fields) {
   return result;
 }
 
+function domainResult(data, domainName) {
+  let name;
+  try {
+    name = dnsName(isRecord(data) ? data.name : undefined);
+  } catch {
+    throw unexpectedShape();
+  }
+  if (name !== dnsName(domainName)) {
+    throw new InboxEuError("Inbox.eu did not confirm the requested domain.");
+  }
+  const metadata = { name };
+  for (const field of ["domainId", "status", "quota"]) {
+    if (Number.isSafeInteger(data[field]) && data[field] >= 0) metadata[field] = data[field];
+  }
+  return { data: metadata };
+}
+
 function matchesMailbox(record, { domainName, userId, mailboxEmail }) {
   const ids = [record.id, record.userId].filter(value => value != null);
   const names = [record.email, record.user, record.username].filter(value => value != null && value !== "");
@@ -65,8 +82,28 @@ function matchesMailbox(record, { domainName, userId, mailboxEmail }) {
   }
 }
 
+function contradictsMailboxTarget(record, { domainName, userId }) {
+  for (const id of [record.id, record.userId]) {
+    if (id == null) continue;
+    if ((typeof id !== "string" && !Number.isSafeInteger(id)) || String(id) !== userId) return true;
+  }
+  if (record.domainName == null) return false;
+  try {
+    return dnsName(record.domainName) !== dnsName(domainName);
+  } catch {
+    return true;
+  }
+}
+
 function mailboxResult(data, target) {
-  const rows = (Array.isArray(data) ? data : [data]).map(item => publicRecord(item, mailboxFields));
+  const records = Array.isArray(data) ? data : [data];
+  const rows = records.map(item => publicRecord(item, mailboxFields));
+  // The by-ID schema does not promise identity fields. Missing fields are not proof,
+  // but preserve legacy replies unless the response contradicts a single-record lookup.
+  if (!target.mailboxEmail && (records.length > 1 ||
+      records.some(record => contradictsMailboxTarget(record, target)))) {
+    throw new InboxEuError("Inbox.eu did not confirm the requested mailbox. Check the domain and internal ID.");
+  }
   if (target.mailboxEmail) {
     if (rows.length !== 1 || !matchesMailbox(rows[0], target)) {
       throw new InboxEuError("Inbox.eu did not confirm the requested mailbox. Check the address and internal ID.");
@@ -171,6 +208,22 @@ function groupedMailboxRow(item, group) {
   return mailboxRow(identity, recognizable && !contradicted ? "succeeded" : "unknown", record);
 }
 
+function hasRepeatedMailboxId(rows) {
+  const reported = new Set();
+  for (const { id, userId } of rows) {
+    // The provider may use either field and may serialize a numeric ID as a string.
+    // Count aliases once per row; do not infer identity when neither ID is usable.
+    const ids = new Set([id, userId].filter(value =>
+      (typeof value === "string" && value.length > 0 && !/[\s\u0000-\u001f\u007f]/u.test(value)) ||
+      (Number.isSafeInteger(value) && value >= 0)).map(String));
+    for (const value of ids) {
+      if (reported.has(value)) return true;
+      reported.add(value);
+    }
+  }
+  return false;
+}
+
 function mailboxBatch(data, requested) {
   let results;
   if (Array.isArray(data)) {
@@ -182,6 +235,10 @@ function mailboxBatch(data, requested) {
     results = data.created.map(item => groupedMailboxRow(item, "created"))
       .concat(data.failed.map(item => groupedMailboxRow(item, "failed")));
   } else {
+    throw unexpectedWriteShape();
+  }
+  // Do not count extra or duplicate rows as acknowledgements of distinct writes.
+  if ((requested != null && results.length > requested) || hasRepeatedMailboxId(results)) {
     throw unexpectedWriteShape();
   }
   const summary = { requested: requested ?? null, reported: results.length, succeeded: 0, failed: 0, unknown: 0 };
@@ -216,10 +273,12 @@ export function projectResult(name, { status, data: envelope, source }, target =
     case "inboxeu_list_invoices":
       if (!Array.isArray(data)) throw unexpectedShape();
       return { data: data.map(item => publicRecord(item, invoiceFields)) };
+    case "inboxeu_get_domain":
+      return domainResult(data, target.domainName);
     case "inboxeu_get_mailbox":
       return mailboxResult(data, target);
     case "inboxeu_update_profile":
-      return writeResult(isRecord(data));
+      return writeResult(isRecord(data) && reportedOutcome(data) !== "failed");
     case "inboxeu_delete_profile":
     case "inboxeu_delete_mailbox":
       if (typeof data !== "boolean") throw unexpectedWriteShape();

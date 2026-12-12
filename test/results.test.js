@@ -8,11 +8,13 @@ function project(tool, data) {
 
 test("mailbox output accepts individual and tabular records and discards unknown fields", () => {
   const account = { id: 8, email: "mail@example.org", recoveryCodes: ["private"], quota: { token: "private" } };
+  const lookup = data => projectResult("inboxeu_get_mailbox", { status: 200, data: { data } },
+    { domainName: "example.org", userId: "8" });
   const visible = { id: 8, email: "mail@example.org" };
-  assert.deepEqual(project("inboxeu_get_mailbox", account), { data: visible });
-  assert.deepEqual(project("inboxeu_get_mailbox", [account]), { data: [visible] });
-  assert.deepEqual(project("inboxeu_get_mailbox", []), { data: [] });
-  assert.throws(() => project("inboxeu_get_mailbox", { recoveryCodes: ["private"] }));
+  assert.deepEqual(lookup(account), { data: visible });
+  assert.deepEqual(lookup([account]), { data: [visible] });
+  assert.deepEqual(lookup([]), { data: [] });
+  assert.throws(() => lookup({ recoveryCodes: ["private"] }));
 });
 
 test("address lookups confirm the returned mailbox and expose only public metadata", () => {
@@ -124,6 +126,29 @@ test("grouped mailbox results count partial failures and keep only safe row deta
   assert.deepEqual(project("inboxeu_create_mailboxes", { created: [], failed: [] }), {
     data: [], summary: { requested: null, reported: 0, succeeded: 0, failed: 0, unknown: 0 },
   });
+});
+
+test("excess batch rows or repeated mailbox IDs leave the entire acknowledgement uncertain", () => {
+  const cases = [
+    [1, [{ id: 8, created: true }, { success: false }]],
+    [1, { created: [{ user: { id: 8 } }], failed: [{ user: "two" }] }],
+    [2, [{ id: 8, created: true }, { userId: "8", created: true }]],
+    [2, { created: [{ user: { userId: "8" } }], failed: [{ user: { id: 8 } }] }],
+  ];
+  for (const [requestedCount, data] of cases) {
+    assert.throws(() => projectResult("inboxeu_create_mailboxes", { status: 200, data: { data } }, { requestedCount }),
+      { message: "The change may have been applied. Check Inbox.eu before retrying." });
+  }
+});
+
+test("valid batch acknowledgements need not include a stable ID on each row", () => {
+  for (const data of [
+    [{ id: 8, userId: "8", created: true }, { created: true }, { created: true }],
+    { created: [{ user: { id: 8, userId: "8" } }, { created: true }, { created: true }], failed: [] },
+  ]) {
+    assert.deepEqual(projectResult("inboxeu_create_mailboxes", { status: 200, data: { data } }, { requestedCount: 3 }).summary,
+      { requested: 3, reported: 3, succeeded: 3, failed: 0, unknown: 0 });
+  }
 });
 
 test("the exact premium mailbox quota reason exposes just its numeric limit", () => {

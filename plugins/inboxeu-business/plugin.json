@@ -10,7 +10,7 @@
       "interface": {
         "displayName": "Inbox.eu Business",
         "shortDescription": "Domain and mailbox admin",
-        "longDescription": "List domains, mailboxes and their IDs, find accounts by address, check administrators, and list invoices with 11 read-only tools. Full mode exposes all 25 tools, including mailbox creation, updates, deletion, and administrator invitations.",
+        "longDescription": "List domains, inspect domain details, find mailboxes and their IDs, find accounts by address, check administrators, and list invoices with 12 read-only tools. Full mode exposes all 26 tools, including mailbox creation, updates, deletion, and administrator invitations.",
         "developerName": "xcodebasex",
         "category": "Business & Operations",
         "logo": "./assets/envelope.svg",

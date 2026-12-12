@@ -6,7 +6,9 @@ function soleMailbox(domains, domain) {
 }
 
 // Select defaults per call so that switching a domain cannot reuse another mailbox's ID or token.
-export function toolArguments(schema, defaults, domains, mailboxAddresses = new Map()) {
+export function toolArguments(
+  schema, defaults, domains, mailboxAddresses = new Map(), { explicitMailboxTarget = false } = {},
+) {
   const fields = schema.properties;
   const domainField = ["domainName", "hostName", "hostname"].find(field => fields[field]?.type === "string");
   const primaryDomain = domainField && defaults[domainField];
@@ -64,7 +66,8 @@ export function toolArguments(schema, defaults, domains, mailboxAddresses = new 
     const domain = dnsName(selected);
     const usePrimary = primaryDomain === undefined ? domains.size === 0 : primaryDomain === domain;
     if (fields.userId && !Object.hasOwn(args, "userId")) {
-      const userId = usePrimary ? primaryMailbox : soleMailbox(domains, domain);
+      // For mailbox deletion only, configured IDs can be offered but never selected.
+      const userId = explicitMailboxTarget ? undefined : usePrimary ? primaryMailbox : soleMailbox(domains, domain);
       if (userId === undefined) {
         return { missing: {
           field: "userId",
