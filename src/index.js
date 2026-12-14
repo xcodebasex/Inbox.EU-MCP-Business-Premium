@@ -61,9 +61,9 @@ async function executeOperation(request, operation, args, defaultDomain, signal,
     const response = outbound
       ? await request({ ...outbound, method: operation.method, signal })
       : await readAdmin(request, { domainAdmin: args.domainAdmin, domainName: defaultDomain }, signal);
-    const requestedCount = operation.name === "inboxeu_create_mailboxes" ? args.body.length : undefined;
+    const requestedUsers = operation.name === "inboxeu_create_mailboxes" ? args.body.map(item => item.user) : undefined;
     const { domainName, userId, mailboxEmail } = args;
-    return projectResult(operation.name, response, { domainName, userId, mailboxEmail, requestedCount });
+    return projectResult(operation.name, response, { domainName, userId, mailboxEmail, requestedCount: requestedUsers?.length, requestedUsers });
   };
   return operation.method === "GET" ? perform() : auditAction({ directory: auditDirectory, operation, args, apiKey, perform });
 }

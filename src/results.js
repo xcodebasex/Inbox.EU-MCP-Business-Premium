@@ -151,6 +151,29 @@ function mailboxRow(identity, outcome, record) {
   return { ...row, message: "Mailbox creation failed." };
 }
 
+function comparableMailboxUser(value) {
+  // Compare only explicit, simple local names, not aliases, full addresses or
+  // names the provider may derive when the request omitted them.
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(value)
+    ? value.toLowerCase() : undefined;
+}
+
+function checkBatchMailboxUsers(batch, requestedUsers) {
+  const names = requestedUsers?.map(comparableMailboxUser);
+  if (!names?.length || names.includes(undefined)) return batch;
+  const remaining = new Map();
+  for (const name of names) remaining.set(name, (remaining.get(name) ?? 0) + 1);
+  for (const row of batch.data) {
+    if (row.outcome !== "succeeded") continue;
+    const name = comparableMailboxUser(row.user);
+    if (name === undefined) continue;
+    const count = remaining.get(name) ?? 0;
+    if (count === 0) throw unexpectedWriteShape();
+    remaining.set(name, count - 1);
+  }
+  return batch;
+}
+
 function groupedMailboxRow(item, group) {
   const record = isRecord(item) ? item : {};
   const mailbox = isRecord(record.user) ? record.user : record;
@@ -233,7 +256,7 @@ export function projectResult(name, { status, data: envelope, source }, target =
     case "inboxeu_validate_impersonation_token":
       return tokenValidity(data);
     case "inboxeu_create_mailboxes":
-      return mailboxBatch(data, requestedCount);
+      return checkBatchMailboxUsers(mailboxBatch(data, requestedCount), target.requestedUsers);
     case "inboxeu_update_mailbox":
       if (isRecord(data)) {
         // The observed object acknowledgement contains only the updated mailbox ID.
