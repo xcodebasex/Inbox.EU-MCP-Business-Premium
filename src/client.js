@@ -159,7 +159,7 @@ export function createClient({ apiKey, fetchImpl = fetch, timeoutMs = 15000 }) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2147483647) {
     throw apiError('Invalid request timeout.');
   }
-  return async function request({ method = 'GET', path, query, body, signal }) {
+  return async function request({ method = 'GET', path, query, body, signal, onDispatch }) {
     const url = requestUrl(path, query);
     const mutation = method !== 'GET';
     const deadline = AbortSignal.timeout(timeoutMs);
@@ -172,6 +172,7 @@ export function createClient({ apiKey, fetchImpl = fetch, timeoutMs = 15000 }) {
       payload = JSON.stringify(body);
     }
     let response;
+    onDispatch?.();
     try {
       response = await fetchImpl(url, { method, headers, body: payload, signal: active, redirect: 'manual' });
     } catch {
