@@ -17,7 +17,7 @@ test("records the attempt before dispatch and warns when only the outcome cannot
     operation: { name: "inboxeu_delete_mailbox", method: "DELETE" },
     args: { domainName: "example.com", userId: "123" },
     apiKey: "test-secret",
-    async perform() {
+    async perform(markDispatched) {
       calls++;
       const attempt = JSON.parse(await readFile(file, "utf8"));
       assert.equal(attempt.event, "attempt");
@@ -25,6 +25,7 @@ test("records the attempt before dispatch and warns when only the outcome cannot
         assert.equal((await stat(directory)).mode & 0o777, 0o700);
         assert.equal((await stat(file)).mode & 0o777, 0o600);
       }
+      markDispatched();
       // Move the existing log aside and put a file where its directory is expected.
       await rename(directory, displaced);
       await rename(join(displaced, auditLogName), directory);
@@ -32,6 +33,22 @@ test("records the attempt before dispatch and warns when only the outcome cannot
     },
   });
   assert.equal(calls, 1);
-  assert.deepEqual(result, { success: true, auditWarning: auditIncomplete });
-  assert.equal(JSON.parse(await readFile(directory, "utf8")).event, "attempt");
+  const attempt = JSON.parse(await readFile(directory, "utf8"));
+  assert.equal(attempt.event, "attempt");
+  assert.deepEqual(result, { success: true, auditWarning: auditIncomplete, auditActionId: attempt.actionId });
+});
+
+
+test("a failure before dispatch does not expose a reference", async t => {
+  const parent = await mkdtemp(join(tmpdir(), "inboxeu-audit-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const directory = join(parent, "audit");
+  const cancelled = new Error("Cancelled before transport");
+  await assert.rejects(auditAction({
+    directory,
+    operation: { name: "inboxeu_delete_mailbox", method: "DELETE" },
+    args: { domainName: "example.com", userId: "123" },
+    apiKey: "test-secret",
+    async perform() { throw cancelled; },
+  }), error => error === cancelled && !Object.hasOwn(error, "auditActionId"));
 });

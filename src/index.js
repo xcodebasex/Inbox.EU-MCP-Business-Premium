@@ -9,10 +9,20 @@ import { InputError, operations } from "./operations.js";
 import { projectResult } from "./results.js";
 import { toolArguments } from "./targets.js";
 import { createClarification } from "./clarification.js";
-import { auditAction, AuditError } from "./audit.js";
+import { auditAction, AuditedActionError, AuditError } from "./audit.js";
 
-function toolError(text) {
-  return { isError: true, content: [{ type: "text", text }] };
+function textContent(text, auditActionId) {
+  const content = [{ type: "text", text }];
+  if (auditActionId) content.push({ type: "text", text: "Local audit reference: " + auditActionId });
+  return content;
+}
+
+function toolError(text, auditActionId) {
+  return {
+    isError: true,
+    ...(auditActionId ? { structuredContent: { auditActionId } } : {}),
+    content: textContent(text, auditActionId),
+  };
 }
 
 function resultText(result) {
@@ -57,9 +67,9 @@ async function executeOperation(request, operation, args, defaultDomain, signal,
   if (operation.name === "inboxeu_list_domains") return listDomains(request, signal);
   if (operation.name === "inboxeu_list_mailboxes") return listMailboxPage(request, args, signal);
   const outbound = operation.name === "inboxeu_get_admin" ? undefined : operation.build(args);
-  const perform = async () => {
+  const perform = async onDispatch => {
     const response = outbound
-      ? await request({ ...outbound, method: operation.method, signal })
+      ? await request({ ...outbound, method: operation.method, signal, onDispatch })
       : await readAdmin(request, { domainAdmin: args.domainAdmin, domainName: defaultDomain }, signal);
     const requestedCount = operation.name === "inboxeu_create_mailboxes" ? args.body.length : undefined;
     const { domainName, userId, mailboxEmail } = args;
@@ -107,14 +117,16 @@ function createServer({ mode, readApiKey, toolDefaults, domains, mailboxAddresse
         }
         const checked = await fullSchema.validate(target.values);
         if (checked.issues?.length) throw new InputError(invalidParameters);
-        const result = await executeOperation(request, operation, checked.value, toolDefaults.inboxeu_get_domain_admin?.domainName, signal, auditDirectory, apiKey);
+        const { auditActionId, ...outcome } = await executeOperation(request, operation, checked.value, toolDefaults.inboxeu_get_domain_admin?.domainName, signal, auditDirectory, apiKey);
         return {
-          structuredContent: result,
-          content: [{ type: "text", text: resultText(result) }],
+          structuredContent: auditActionId ? { ...outcome, auditActionId } : outcome,
+          content: textContent(resultText(outcome), auditActionId),
         };
       } catch (error) {
-        const expected = error instanceof InboxEuError || error instanceof InputError || error instanceof ConfigError || error instanceof AuditError;
-        return toolError(expected ? error.message : "Internal Inbox.eu MCP error.");
+        const audited = error instanceof AuditedActionError ? error : null;
+        const cause = audited ? audited.cause : error;
+        const expected = cause instanceof InboxEuError || cause instanceof InputError || cause instanceof ConfigError || cause instanceof AuditError;
+        return toolError(expected ? cause.message : "Internal Inbox.eu MCP error.", audited?.auditActionId);
       }
     });
   }

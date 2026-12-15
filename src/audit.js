@@ -9,6 +9,12 @@ export const auditLogName = "actions.jsonl";
 export const auditIncomplete = "The action was sent, but its audit outcome could not be saved. Check Inbox.eu before retrying.";
 
 export class AuditError extends Error {}
+export class AuditedActionError extends Error {
+  constructor(cause, auditActionId) {
+    super("Audited Inbox.eu action failed.", { cause });
+    this.auditActionId = auditActionId;
+  }
+}
 
 function assertPrivate(stat, expectedType) {
   const validType = expectedType === "directory" ? stat.isDirectory() : stat.isFile() && stat.nlink === 1;
@@ -85,22 +91,25 @@ export async function auditAction({ directory, operation, args, apiKey, perform 
     throw new AuditError("Inbox.eu action was not sent: could not write the local audit log. Check its location and permissions.");
   }
   let result;
+  let dispatched = false;
+  const markDispatched = () => { dispatched = true; };
   try {
-    result = await perform();
+    result = await perform(markDispatched);
   } catch (error) {
     const httpStatus = Number.isInteger(error?.httpStatus) ? error.httpStatus : undefined;
     try {
       await write({ event: "outcome", status: "unconfirmed", httpStatus });
     } catch {
-      throw new AuditError(auditIncomplete);
+      const failure = new AuditError(auditIncomplete);
+      throw dispatched ? new AuditedActionError(failure, actionId) : failure;
     }
-    throw error;
+    throw dispatched ? new AuditedActionError(error, actionId) : error;
   }
   const status = outcomeFor(result);
   try {
     await write({ event: "outcome", status });
   } catch {
-    return { ...result, auditWarning: auditIncomplete };
+    return { ...result, auditWarning: auditIncomplete, auditActionId: actionId };
   }
-  return result;
+  return status === "unconfirmed" ? { ...result, auditActionId: actionId } : result;
 }
