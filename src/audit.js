@@ -8,6 +8,8 @@ export const auditDirectoryName = ".inboxeu-audit";
 export const auditLogName = "actions.jsonl";
 export const auditIncomplete = "The action was sent, but its audit outcome could not be saved. Check Inbox.eu before retrying.";
 
+const auditNotSent = "The action was not sent, and its audit outcome could not be saved. Check the local audit log location and permissions.";
+
 export class AuditError extends Error {}
 export class AuditedActionError extends Error {
   constructor(cause, auditActionId) {
@@ -96,12 +98,12 @@ export async function auditAction({ directory, operation, args, apiKey, perform 
   try {
     result = await perform(markDispatched);
   } catch (error) {
-    const httpStatus = Number.isInteger(error?.httpStatus) ? error.httpStatus : undefined;
+    const httpStatus = dispatched && Number.isInteger(error?.httpStatus) ? error.httpStatus : undefined;
     try {
-      await write({ event: "outcome", status: "unconfirmed", httpStatus });
+      await write({ event: "outcome", status: dispatched ? "unconfirmed" : "not_sent", httpStatus });
     } catch {
-      const failure = new AuditError(auditIncomplete);
-      throw dispatched ? new AuditedActionError(failure, actionId) : failure;
+      if (!dispatched) throw new AuditError(auditNotSent);
+      throw new AuditedActionError(new AuditError(auditIncomplete), actionId);
     }
     throw dispatched ? new AuditedActionError(error, actionId) : error;
   }
