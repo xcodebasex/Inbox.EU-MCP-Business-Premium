@@ -298,6 +298,8 @@ For a mailbox deletion, the log keeps the domain and internal mailbox ID, not th
 
 If an attempt cannot be saved, the server does not send the action. An `unconfirmed` outcome or an attempt without an outcome does not prove that the action failed; check the provider before retrying. `partial` means Inbox.eu reported that only part of a batch succeeded.
 
+`not_sent` means the attempt was logged but the server stopped before sending the request, for example if it was already cancelled. An older `unconfirmed` entry or an attempt without an outcome cannot be reclassified from the journal alone.
+
 An uncertain result, an error after dispatch or an audit warning includes `auditActionId`. Find that value under `actionId` in the local journal. The reference confirms a saved attempt, not a successful change. For batch mailbox creation the journal records the domain and overall outcome, not mailbox names or individual results. If the batch was partial or uncertain, verify the intended addresses in the read-only mailbox list before retrying.
 
 The log is an audit trail, **not an object or mailbox backup**. Keep it private: target identifiers may be sensitive. On Unix, keep the directory and file readable only by the server's account (directory `0700`, file `0600`); on Windows, keep them in a private folder with appropriate ACLs. The server does not upload the log, rotate it, or remove old entries. Retain or archive it according to your organization's policy, preferably while the server is stopped.
