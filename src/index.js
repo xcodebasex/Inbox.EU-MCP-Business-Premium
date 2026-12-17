@@ -9,7 +9,7 @@ import { InputError, operations } from "./operations.js";
 import { projectResult } from "./results.js";
 import { toolArguments } from "./targets.js";
 import { createClarification } from "./clarification.js";
-import { auditAction, AuditedActionError, AuditError } from "./audit.js";
+import { auditAction, AuditedActionError, AuditError, unconfirmedBatchCount } from "./audit.js";
 
 function textContent(text, auditActionId) {
   const content = [{ type: "text", text }];
@@ -33,7 +33,7 @@ function resultText(result) {
   if (result.message) return result.message;
   const batch = result.summary;
   if (batch) {
-    const unconfirmed = batch.unknown + Math.max(0, batch.requested - batch.reported);
+    const unconfirmed = unconfirmedBatchCount(batch);
     if (batch.failed || unconfirmed) {
       if (batch.requested === 1 && batch.reported === 1) return result.data[0].message;
       return `${batch.succeeded} created, ${batch.failed} failed, ${unconfirmed} unconfirmed.`;

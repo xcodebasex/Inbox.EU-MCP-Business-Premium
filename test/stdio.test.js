@@ -877,6 +877,35 @@ test("partial results and an inconclusive token check have readable text and str
   assert.doesNotMatch(JSON.stringify(check), /httpStatus|\b200\b|fixture-token/);
 });
 
+for (const kind of ["missing", "unknown", "failed"]) {
+  test(`partial mailbox batch with row state ${kind} returns a reference only when unresolved`, async t => {
+    const rows = [{ user: "fixture-one", success: true }];
+    if (kind === "unknown") rows.push({ user: "fixture-two" });
+    if (kind === "failed") rows.push({ user: "fixture-two", success: false });
+    const { call, requests, auditLog } = await connectFixture(t, [{ body: { data: rows } }], { accessMode: "full" });
+    const result = await call("inboxeu_create_mailboxes", {
+      domainName: "example.org", body: [{ user: "fixture-one" }, { user: "fixture-two" }],
+    });
+    const unresolved = kind !== "failed";
+    assert.notEqual(result.isError, true);
+    assert.equal(result.content[0].text, unresolved ? "1 created, 0 failed, 1 unconfirmed." : "1 created, 1 failed, 0 unconfirmed.");
+    assert.equal((await requests()).length, 1);
+    const raw = await readFile(auditLog, "utf8");
+    assert.doesNotMatch(raw, /fixture-one|fixture-two/);
+    const events = raw.trimEnd().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(events.map(e => [e.event, e.actionId, e.status]), [
+      ["attempt", events[0].actionId, undefined], ["outcome", events[0].actionId, "partial"],
+    ]);
+    if (unresolved) {
+      assert.equal(result.structuredContent.auditActionId, events[0].actionId);
+      assert.equal(result.content[1]?.text, "Local audit reference: " + events[0].actionId);
+    } else {
+      assert.equal(result.structuredContent.auditActionId, undefined);
+      assert.equal(result.content.length, 1);
+    }
+  });
+}
+
 test("the action audit records targets and outcomes but no secrets, request bodies or read actions", async t => {
   const { call, auditLog } = await connectFixture(t, [
     { body: { data: { id: "42" } } },
