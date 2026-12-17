@@ -72,6 +72,10 @@ function targetFor(operation, args, apiKey) {
   return target;
 }
 
+export function unconfirmedBatchCount({ unknown, requested, reported }) {
+  return unknown + Math.max(0, requested - reported);
+}
+
 function outcomeFor(result) {
   if (result.success === false) return "rejected";
   if (result.valid === null) return "unconfirmed";
@@ -113,5 +117,7 @@ export async function auditAction({ directory, operation, args, apiKey, perform 
   } catch {
     return { ...result, auditWarning: auditIncomplete, auditActionId: actionId };
   }
-  return status === "unconfirmed" ? { ...result, auditActionId: actionId } : result;
+  const needsReference = status === "unconfirmed" ||
+    (status === "partial" && unconfirmedBatchCount(result.summary) > 0);
+  return needsReference ? { ...result, auditActionId: actionId } : result;
 }
