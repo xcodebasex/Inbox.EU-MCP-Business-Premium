@@ -171,6 +171,12 @@ function checkBatchMailboxUsers(batch, requestedUsers) {
     if (count === 0) throw unexpectedWriteShape();
     remaining.set(name, count - 1);
   }
+  // With distinct requested names, a second outcome for a reported success
+  // cannot account for another mailbox. An unnamed row is not a contradiction.
+  if (remaining.size === names.length && batch.data.some(row =>
+    row.outcome !== "succeeded" && remaining.get(comparableMailboxUser(row.user)) === 0)) {
+    throw unexpectedWriteShape();
+  }
   return batch;
 }
 

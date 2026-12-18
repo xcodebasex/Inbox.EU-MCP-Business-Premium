@@ -996,3 +996,51 @@ test("batch creation checks explicit successful mailbox names without requiring 
   assert.deepEqual(log.filter(x => x.event === "outcome").map(x => x.status),
     ["unconfirmed", "unconfirmed", "confirmed", "confirmed", "partial", "confirmed"]);
 });
+
+test("mixed batch outcomes cannot both name the same distinctly requested mailbox", async t => {
+  const created = { user: "fixture-picking", success: true };
+  const collision = { user: "FIXTURE-PICKING", success: false };
+  const reply = data => ({ body: { data } });
+  const { call, requests, auditLog } = await connectFixture(t, [
+    reply([created, collision]),
+    reply({ created: [{ user: created }], failed: [{ user: collision }] }),
+    reply([created, { user: "fixture-shipping", success: false }]),
+    reply({ created: [created], failed: [{ message: "provider detail" }] }),
+    reply([created, collision]),
+    reply([created]),
+    reply([created, { user: "FIXTURE-PICKING" }]),
+  ], { accessMode: "full" });
+  const args = { domainName: "example.org", body: [{ user: "fixture-picking" }, { user: "fixture-shipping" }] };
+  for (const attempt of [1, 2]) {
+    const result = await call("inboxeu_create_mailboxes", args);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /Check Inbox\.eu before retrying/);
+    assert.doesNotMatch(JSON.stringify(result), /fixture-picking|fixture-shipping/i);
+    assert.equal((await requests()).length, attempt);
+  }
+  for (const body of [args.body, args.body, [args.body[0], args.body[0]]]) {
+    const result = await call("inboxeu_create_mailboxes", { ...args, body });
+    assert.ok(!result.isError);
+    assert.equal(result.content[0].text, "1 created, 1 failed, 0 unconfirmed.");
+  }
+  const short = await call("inboxeu_create_mailboxes", args);
+  assert.ok(!short.isError);
+  assert.equal(short.content[0].text, "1 created, 0 failed, 1 unconfirmed.");
+  const unknownCollision = await call("inboxeu_create_mailboxes", args);
+  assert.equal(unknownCollision.isError, true);
+  assert.match(unknownCollision.content[0].text, /Check Inbox\.eu before retrying/);
+  const captured = await requests();
+  assert.equal(captured.length, 7);
+  assert.ok(captured.every(r => r.method === "POST" && r.url === apiRoot + "/domains/example.org/mail_users/multi"));
+  const journal = await readFile(auditLog, "utf8");
+  assert.doesNotMatch(journal, /fixture-picking|fixture-shipping|provider detail/i);
+  const events = journal.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, 14);
+  for (let i = 0; i < events.length; i += 2) {
+    assert.equal(events[i].event, "attempt");
+    assert.equal(events[i + 1].event, "outcome");
+    assert.equal(events[i].actionId, events[i + 1].actionId);
+  }
+  assert.deepEqual(events.filter(e => e.event === "outcome").map(e => e.status),
+    ["unconfirmed", "unconfirmed", "partial", "partial", "partial", "partial", "unconfirmed"]);
+});
