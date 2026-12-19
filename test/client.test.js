@@ -169,7 +169,7 @@ test('hides upstream error data and redirect destinations and never retries a mu
     [408, 'Inbox.eu did not respond in time.'],
     [409, 'The request conflicts with the current state of this item.'],
     [422, 'Inbox.eu rejected the request. Check the supplied values.'],
-    [429, 'Too many requests. Try again later.'],
+    [429, 'Too many requests. The change is unconfirmed. Check Inbox.eu before retrying.'],
     [503, 'Inbox.eu encountered a server error.'],
   ]) {
     let calls = 0;
