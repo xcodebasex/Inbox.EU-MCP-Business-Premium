@@ -79,8 +79,11 @@ function createServer({ mode, readApiKey, toolDefaults, domains, mailboxAddresse
   for (const operation of operations) {
     const readOnly = operation.method === "GET";
     if (!readOnly && mode !== "full") continue;
-    const defaults = toolDefaults[operation.name] ?? {};
-    const { optional, resolve } = toolArguments(operation.inputSchema, defaults, domains, mailboxAddresses);
+    const explicitMailboxTarget = operation.name === "inboxeu_delete_mailbox";
+    const defaults = explicitMailboxTarget ? {} : toolDefaults[operation.name] ?? {};
+    const { optional, resolve } = toolArguments(
+      operation.inputSchema, defaults, domains, mailboxAddresses, { explicitMailboxTarget },
+    );
     const fullSchema = fromJsonSchema(operation.inputSchema)["~standard"];
     server.registerTool(operation.name, {
       description: operation.description,
