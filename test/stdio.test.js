@@ -1233,3 +1233,44 @@ test("mixed batch outcomes cannot both name the same distinctly requested mailbo
   assert.deepEqual(events.filter(e => e.event === "outcome").map(e => e.status),
     ["unconfirmed", "unconfirmed", "partial", "partial", "partial", "partial", "unconfirmed"]);
 });
+
+test("rate-limited writes ask to verify before retrying without retrying or changing the audit outcome", async t => {
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { status: 429 }, { status: 429 }, { status: 429 }, { status: 503 }, { status: 409 },
+  ], { accessMode: "full" });
+  const mailbox = { domainName: "example.org", userId: "42" };
+  const read = await call("inboxeu_get_mailbox", mailbox);
+  assert.equal(read.isError, true);
+  assert.match(read.content[0].text, /Too many requests\. Try again later\./);
+  await assert.rejects(readFile(auditLog), { code: "ENOENT" });
+
+  const created = await call("inboxeu_create_mailboxes", {
+    domainName: mailbox.domainName, body: [{ user: "fixture-mail" }],
+  });
+  const deleted = await call("inboxeu_delete_mailbox", mailbox);
+  for (const result of [created, deleted]) {
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /Too many requests\. The change is unconfirmed\. Check Inbox\.eu before retrying\./);
+    assert.doesNotMatch(result.content[0].text, /Try again later/);
+  }
+
+  const unavailable = await call("inboxeu_delete_mailbox", mailbox);
+  assert.equal(unavailable.isError, true);
+  assert.match(unavailable.content[0].text, /server error.*Check Inbox\.eu before retrying\./);
+  const conflict = await call("inboxeu_delete_mailbox", mailbox);
+  assert.equal(conflict.isError, true);
+  assert.match(conflict.content[0].text, /conflicts with the current state/);
+  assert.doesNotMatch(conflict.content[0].text, /before retrying/);
+  assert.deepEqual((await requests()).map(req => req.method), ["GET", "POST", "DELETE", "DELETE", "DELETE"]);
+
+  const events = (await readFile(auditLog, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, 8);
+  assert.deepEqual(events.filter(event => event.event === "outcome").map(event => [event.status, event.httpStatus]), [
+    ["unconfirmed", 429], ["unconfirmed", 429], ["unconfirmed", 503], ["unconfirmed", 409],
+  ]);
+  assert.equal(new Set(events.map(event => event.actionId)).size, 4);
+  for (let i = 0; i < events.length; i += 2) {
+    assert.equal(events[i].event, "attempt");
+    assert.equal(events[i].actionId, events[i + 1].actionId);
+  }
+});
