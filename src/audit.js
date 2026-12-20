@@ -6,7 +6,7 @@ import { dnsName } from "./operations.js";
 
 export const auditDirectoryName = ".inboxeu-audit";
 export const auditLogName = "actions.jsonl";
-export const auditIncomplete = "The action was sent, but its audit outcome could not be saved. Check Inbox.eu before retrying.";
+export const auditIncomplete = "The action may have been sent, but its audit outcome could not be saved. Check Inbox.eu before retrying.";
 
 const auditNotSent = "The action was not sent, and its audit outcome could not be saved. Check the local audit log location and permissions.";
 
@@ -55,7 +55,7 @@ async function appendEvent(directory, event) {
 
 function targetFor(operation, args, apiKey) {
   const target = {};
-  const domain = args.domainName ?? args.body?.hostname ?? args.body?.domainName?.name;
+  const domain = typeof args.domainName === "string" ? args.domainName : args.hostname ?? args.domainName?.name;
   if (typeof domain === "string" && !domain.includes(apiKey)) {
     const normalized = dnsName(domain);
     if (!normalized.includes(apiKey)) target.domainName = normalized;

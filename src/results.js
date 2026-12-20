@@ -199,19 +199,13 @@ function checkBatchMailboxUsers(batch, requestedUsers) {
   if (!names?.length || names.includes(undefined)) return batch;
   const remaining = new Map();
   for (const name of names) remaining.set(name, (remaining.get(name) ?? 0) + 1);
+  // Each named outcome, including a failure, accounts for one requested mailbox.
   for (const row of batch.data) {
-    if (row.outcome !== "succeeded") continue;
     const name = comparableMailboxUser(row.user);
     if (name === undefined) continue;
     const count = remaining.get(name) ?? 0;
     if (count === 0) throw unexpectedWriteShape();
     remaining.set(name, count - 1);
-  }
-  // With distinct requested names, a second outcome for a reported success
-  // cannot account for another mailbox. An unnamed row is not a contradiction.
-  if (remaining.size === names.length && batch.data.some(row =>
-    row.outcome !== "succeeded" && remaining.get(comparableMailboxUser(row.user)) === 0)) {
-    throw unexpectedWriteShape();
   }
   return batch;
 }
@@ -236,14 +230,14 @@ function groupedMailboxRow(item, group) {
   return mailboxRow(identity, recognizable && !contradicted ? "succeeded" : "unknown", record);
 }
 
-function hasRepeatedMailboxId(rows) {
+function hasConflictingMailboxIds(rows) {
   const reported = new Set();
   for (const { id, userId } of rows) {
-    // The provider may use either field and may serialize a numeric ID as a string.
-    // Count aliases once per row; do not infer identity when neither ID is usable.
+    // Both fields may describe the same ID as a number and a string.
     const ids = new Set([id, userId].filter(value =>
       (typeof value === "string" && value.length > 0 && !/[\s\u0000-\u001f\u007f]/u.test(value)) ||
       (Number.isSafeInteger(value) && value >= 0)).map(String));
+    if (ids.size > 1) return true;
     for (const value of ids) {
       if (reported.has(value)) return true;
       reported.add(value);
@@ -266,7 +260,7 @@ function mailboxBatch(data, requested) {
     throw unexpectedWriteShape();
   }
   // Do not count extra or duplicate rows as acknowledgements of distinct writes.
-  if ((requested != null && results.length > requested) || hasRepeatedMailboxId(results)) {
+  if ((requested != null && results.length > requested) || hasConflictingMailboxIds(results)) {
     throw unexpectedWriteShape();
   }
   const summary = { requested: requested ?? null, reported: results.length, succeeded: 0, failed: 0, unknown: 0 };

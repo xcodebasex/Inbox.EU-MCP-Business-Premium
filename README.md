@@ -191,7 +191,7 @@ INBOXEU_CREATE_MAILBOXES_BODY='[{"user":"office"}]'
 
 A tool argument overrides the entire corresponding field, including a whole object or array. For example, calling `inboxeu_list_invoices` with `{"limit":5}` overrides the limit and keeps the domain from `.env`. The server skips empty settings in `.env`. Restart the MCP server after editing these argument defaults.
 
-For reads on an existing domain, the server uses an explicit domain or the configured selection first. If no domains are configured, it can retrieve the domain list using your API key. When several candidates remain, it asks which domain to use. A domain availability check can target any hostname, so supply the hostname or answer the prompt. For a write operation, supply the target or configure it in `.env`. The server asks for any domain or mailbox ID it still needs.
+For reads on an existing domain, the server uses an explicit domain or the configured selection first. If no domains are configured, it can retrieve the domain list using your API key. When several candidates remain, it asks which domain to use. A domain availability check can target any hostname, so supply the hostname or answer the prompt. Most write operations accept a target from the call or `.env`. Mailbox deletion always requires an explicit `domainName` and `userId`. The server asks only for values that are missing.
 
 If your MCP client supports forms, it asks for the missing value. Suggestions can come from `.env` or from a directory lookup. If you cancel, the server stops after any directory lookups already completed. A client without form support receives a question in English. After you answer, the client needs to repeat the call with the requested argument. The server validates the resulting arguments before performing the requested operation.
 
@@ -276,7 +276,7 @@ To request the first page of invoices, pass `{"domainName":"example.org","limit"
 | `inboxeu_enable_2fa`, `inboxeu_disable_2fa` | Both take no arguments and change two-factor authentication for the current administrator. When you enable it, the server returns the enrollment data supplied by Inbox.eu for use in an authenticator app. |
 | `inboxeu_create_mailboxes` | `domainName` and a `body` array of `ApiMailUser` objects. `summary.succeeded` counts created mailboxes and `summary.failed` counts rejected entries. Each rejected entry includes a `message` with the reason, including a mailbox limit when Inbox.eu reports one. |
 | `inboxeu_update_mailbox` | `domainName`, `userId`, and an `ApiMailUser` object as `body`. Use `forename` and `surname` to change the mailbox user's first and last names. |
-| `inboxeu_delete_mailbox` | `domainName`, `userId`. Deletes the specified mailbox. |
+| `inboxeu_delete_mailbox` | Pass the verified `domainName` and `userId` explicitly. Deletion ignores defaults in `.env`. |
 | `inboxeu_send_mailbox_details` | `domainName`, `userId`, and a `MailUserDetailsForm` object as `body`. Requires `contactEmail` and a boolean `newUser`. Accepts an optional `password`. |
 | `inboxeu_update_mailbox_filters` | `domainName`, `userId`. These are the only parameters documented for the PUT request. |
 | `inboxeu_create_impersonation_token` | Legacy route. `domainName`, `userId`, and an `ApiMailUser` object as `body`. Returns a sign-in token for the specified mailbox. |
@@ -291,7 +291,7 @@ You can ask Inbox.eu to email an administrator invitation or send account detail
 ## Responses and troubleshooting
 
 - The server sends the key in the `Authorization: Bearer` header to a fixed API address. It blocks all redirects, including redirects to HTTP. If TLS certificate verification is disabled in Node.js, the server rejects the request before sending it.
-- When a tool call fails, the server returns `isError: true` and a short explanation in English. For example, an authentication error reads `Inbox.eu did not accept the API key for this operation.` Check `INBOXEU_API_KEY` if you see that message. If the operation requires more permissions, check the administrator's access to the domain. If you hit a rate limit, try again later.
+- When a tool call fails, the server returns `isError: true` and a short explanation in English. For example, an authentication error reads `Inbox.eu did not accept the API key for this operation.` Check `INBOXEU_API_KEY` if you see that message. If the operation requires more permissions, check the administrator's access to the domain. After a rate limit, retry reads later. For changes, check the result in Inbox.eu before retrying.
 - For administrator email checks, an explicit reply from Inbox.eu that an address is available for registration returns `available: true`. An unrecognized error remains an error. [Inbox.eu API documentation](https://api.inbox.eu/api/v1/doc/)
 - When reading profiles, invoices, and two-factor authentication status, the server filters out keys, passwords, and secrets. To retrieve authenticator enrollment data or a mailbox sign-in token, explicitly call the corresponding tool in `full` mode.
 - Each API request has a 15-second timeout and a maximum response body size of 1 MiB. If the connection drops after a write request is sent, check the result in the Inbox.eu control panel before retrying. For large invoice lists, reduce `limit`.
@@ -299,7 +299,7 @@ You can ask Inbox.eu to email an administrator invitation or send account detail
 
 ### Local action audit
 
-In full mode, the server writes one attempt record before each non-GET API call and a separate outcome record afterward. The local file is `.inboxeu-audit/actions.jsonl`, next to the active `.env` file (also when using `--env-file`). Each pair shares an `actionId`. Records contain the timestamp, tool name, method, selected target identifiers where available, and outcome. They do not contain raw request or response bodies, passwords, API keys, tokens, or mail. GET calls and operations stopped before request validation are not logged.
+In full mode, the server writes one attempt record before each non-GET API call and a separate outcome record afterward. The local file is `.inboxeu-audit/actions.jsonl`, next to the active `.env` file (also when using `--env-file`). Each pair shares an `actionId`. For administrator creation and invitations, the log records the domain when supplied and omits the email address. Records contain the timestamp, tool name, method, selected target identifiers where available, and outcome. They do not contain raw request or response bodies, passwords, API keys, tokens, or mail. GET calls and operations stopped before request validation are not logged.
 
 Example of a confirmed deletion (fictional data):
 
@@ -314,6 +314,8 @@ If an attempt cannot be saved, the server does not send the action. An `unconfir
 
 `not_sent` means the attempt was logged but the server stopped before sending the request, for example if it was already cancelled. An older `unconfirmed` entry or an attempt without an outcome cannot be reclassified from the journal alone.
 
-An uncertain result, an error after dispatch or an audit warning includes `auditActionId`. Find that value under `actionId` in the local journal. The reference confirms a saved attempt, not a successful change. For batch mailbox creation the journal records the domain and overall outcome, not mailbox names or individual results. If the batch was partial or uncertain, verify the intended addresses in the read-only mailbox list before retrying.
+If the result is uncertain, a request fails after dispatch or the outcome cannot be saved after dispatch, look up the returned `auditActionId` in the journal’s `actionId` field. The reference identifies the attempt. Check its outcome separately.
+
+For batch creation, the journal stores only the domain and overall result. Conflicting mailbox IDs, extra rows or inconsistent mailbox names make the result `unconfirmed`. A partial batch with unresolved rows also returns an `auditActionId`. Verify the intended addresses in the read-only mailbox list before retrying.
 
 The log is an audit trail, **not an object or mailbox backup**. Keep it private: target identifiers may be sensitive. On Unix, keep the directory and file readable only by the server's account (directory `0700`, file `0600`); on Windows, keep them in a private folder with appropriate ACLs. The server does not upload the log, rotate it, or remove old entries. Retain or archive it according to your organization's policy, preferably while the server is stopped.

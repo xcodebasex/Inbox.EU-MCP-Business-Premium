@@ -66,8 +66,8 @@ export function toolArguments(
     const usePrimary = primaryDomain === undefined ? domains.size === 0 : primaryDomain === domain;
     if (fields.userId && !Object.hasOwn(args, "userId")) {
       // For mailbox deletion only, configured IDs can be offered but never selected.
-      const userId = explicitMailboxTarget ? undefined : usePrimary ? primaryMailbox : soleMailbox(domains, domain);
-      if (userId === undefined) {
+      const userId = usePrimary ? primaryMailbox : soleMailbox(domains, domain);
+      if (explicitMailboxTarget || userId === undefined) {
         return { missing: {
           field: "userId",
           domainName: domain,

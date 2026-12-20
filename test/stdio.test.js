@@ -762,7 +762,7 @@ test("full mode applies typed form and mailbox defaults and lets callers replace
   const mailboxBody = { forename: "Fixture", quota: 2 };
   const batch = [{ user: "first" }, { user: "second" }];
   const prefs = { itemsPerPage: 50 };
-  const { client, call, requests } = await connectFixture(t, [
+  const { client, call, requests, auditLog } = await connectFixture(t, [
     { status: 201, body: { data: [] } }, { body: { data: {} } }, { body: { data: { id: 42 } } },
     { body: { data: { id: 43 } } },
     { body: { data: [{ user: "first", success: true }, { user: "second", success: true }] } },
@@ -808,6 +808,13 @@ test("full mode applies typed form and mailbox defaults and lets callers replace
     { url: apiRoot + "/domains/path.example/mail_users/43", body: override.body },
     { url: apiRoot + "/domains/path.example/mail_users/multi", body: batch },
     { url: apiRoot + "/invite/", body: { ...invite, hostname: "path.example" } },
+  ]);
+  const journal = await readFile(auditLog, "utf8");
+  assert.doesNotMatch(journal, /fixture-only-password|new@example|invite@example|owner|fixture/);
+  const events = journal.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.filter(e => e.event === "attempt" &&
+    ["inboxeu_create_admin", "inboxeu_invite_admin"].includes(e.operation)).map(e => e.target), [
+    { domainName: "new.example" }, { domainName: "path.example" },
   ]);
 });
 
@@ -1033,6 +1040,10 @@ test("contradictory mailbox creation replies are logged as unconfirmed without r
     { body: [one], reply: [created, failed], status: "unconfirmed" },
     { body: [one], reply: { created: [created], failed: [failed] }, status: "unconfirmed" },
     { body: [one, two], reply: [created, { userId: "42", success: true }], status: "unconfirmed" },
+    { body: [one], reply: [{ ...created, userId: "43" }], status: "unconfirmed" },
+    { body: [one, two], reply: [{ ...created, ...one }, { ...failed, user: "other" }], status: "unconfirmed" },
+    { body: [one, two], reply: { created: [], failed: [one, one] }, status: "unconfirmed" },
+    { body: [one, one], reply: [{ ...created, ...one }, { ...failed, ...one }], status: "partial", text: "1 created, 1 failed, 0 unconfirmed." },
     { body: [one, two], reply: [created, failed], status: "partial", text: "1 created, 1 failed, 0 unconfirmed." },
     { body: [one, two], reply: [created], status: "partial", text: "1 created, 0 failed, 1 unconfirmed." },
     { body: [one, two], reply: [{ success: true }, { success: true }], status: "confirmed" },
@@ -1111,6 +1122,30 @@ test("profile updates do not confirm explicit failures inside a successful HTTP 
     assert.equal(outcome.actionId, attempt.actionId);
     assert.equal(outcome.status, expected);
     if (expected === "unconfirmed") assert.equal(references[index], attempt.actionId);
+  }
+});
+
+test("failed array acknowledgements return the same reference as the unconfirmed audit outcome", async t => {
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { body: { data: [false] } },
+    { body: { data: [{ isSuccessful: false, error: "private provider detail" }] } },
+  ], { accessMode: "full" });
+  const results = [
+    await call("inboxeu_remove_domain_admin", { domainName: "example.org", domainAdmin: "admin-a" }),
+    await call("inboxeu_disable_2fa"),
+  ];
+  assert.equal((await requests()).length, results.length);
+  const journal = await readFile(auditLog, "utf8");
+  assert.doesNotMatch(journal + JSON.stringify(results), /private provider detail/);
+  const events = journal.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, results.length * 2);
+  for (const [index, result] of results.entries()) {
+    const [attempt, outcome] = events.slice(index * 2, index * 2 + 2);
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, "Inbox.eu reported a failure. Check the result before retrying.");
+    assert.equal(result.structuredContent.auditActionId, attempt.actionId);
+    assert.equal(outcome.actionId, attempt.actionId);
+    assert.equal(outcome.status, "unconfirmed");
   }
 });
 
