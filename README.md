@@ -86,7 +86,13 @@ npm run plugin:desktop
 
 If you use an existing ChatGPT connection through a Secure MCP Tunnel, restart the tunnel client that launches this server. In the plugin settings in ChatGPT, select **Refresh tools**. Confirm that `inboxeu_list_mailboxes` appears in the read tools.
 
-If you installed from a ZIP, extract the new version, place your existing `.env` beside its `package.json`, and run the two npm commands above in that folder.
+If you installed from a ZIP, extract the new version into a separate folder. Stop the old MCP server (quit ChatGPT Desktop and stop the tunnel client if it runs the server) before copying any files.
+
+- For the default setup, copy your existing `.env` beside the new `package.json`. If you used full mode, also copy the entire `.inboxeu-audit` directory from beside the old `.env` to beside the new one. The new server can then continue the same action history.
+- If you use `--env-file`, the [action log](#local-action-audit) lives beside that file. If you reuse the same file at the same path, leave the log there. If you move the file, keep the log beside it.
+- If the destination already has an audit log, do not overwrite it. Keep both versions separately in private storage. Keep the same restricted access for the copied files.
+
+Run the two npm commands above in the new folder.
 
 Fully quit ChatGPT Desktop, reopen the updated project in **Work**, and reinstall **Inbox.eu Business** from **Inbox.eu Local**. This replaces the older server process, which could keep using an empty key even in a new chat. The preparation command writes the machine-specific `plugins/inboxeu-business/mcp.json`. Your key stays in the project's `.env`.
 
