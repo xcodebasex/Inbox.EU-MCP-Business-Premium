@@ -10,8 +10,7 @@ const invoiceFields = [
   "orderId", "payer", "payerDomain", "domainId", "created", "start", "finish",
   "quota", "quotaTotal", "invoiceNumber", "sum", "currency", "isRecurrent", "productName",
 ];
-// ApiMailUser has no published field list. Return only recognizable scalar
-// metadata, even if Inbox.eu adds credentials or nested objects to its payload.
+// Only expose scalar mailbox metadata, even when the response contains credentials.
 const mailboxFields = [
   "id", "userId", "user", "username", "email", "domainName", "firstName",
   "lastName", "forename", "surname", "status", "quota", "registered", "language",
@@ -51,28 +50,41 @@ function publicRecord(record, fields) {
   return result;
 }
 
+function matchesMailboxId(id, userId) {
+  const validId = typeof id === "string" || (Number.isSafeInteger(id) && id >= 0);
+  return validId && typeof userId === "string" && userId.length > 0 && String(id) === userId;
+}
+
 function matchesMailbox(record, { domainName, userId, mailboxEmail }) {
+  if (!isRecord(record)) return false;
   const ids = [record.id, record.userId].filter(value => value != null);
   const names = [record.email, record.user, record.username].filter(value => value != null && value !== "");
-  if (!ids.length || !names.length || !ids.every(id => String(id) === userId)) return false;
+  if (!ids.length || !ids.every(id => matchesMailboxId(id, userId))) return false;
+  if (mailboxEmail && !names.length) return false;
   try {
     const domain = dnsName(domainName);
     if (record.domainName != null && dnsName(record.domainName) !== domain) return false;
-    return names.every(name => typeof name === "string" &&
-      emailAddress(name.includes("@") ? name : `${name}@${domain}`) === mailboxEmail);
+    let expected = mailboxEmail;
+    for (const name of names) {
+      if (typeof name !== "string") return false;
+      const address = emailAddress(name.includes("@") ? name : `${name}@${domain}`);
+      expected ??= address;
+      if (!address.endsWith("@" + domain) || address !== expected) return false;
+    }
+    return true;
   } catch {
     return false;
   }
 }
 
 function mailboxResult(data, target) {
-  const rows = (Array.isArray(data) ? data : [data]).map(item => publicRecord(item, mailboxFields));
-  if (target.mailboxEmail) {
-    if (rows.length !== 1 || !matchesMailbox(rows[0], target)) {
-      throw new InboxEuError("Inbox.eu did not confirm the requested mailbox. Check the address and internal ID.");
-    }
-    rows[0].email = target.mailboxEmail;
+  const records = Array.isArray(data) ? data : [data];
+  if ((target.userId !== undefined || target.mailboxEmail !== undefined) &&
+      (records.length !== 1 || !matchesMailbox(records[0], target))) {
+    throw new InboxEuError("Inbox.eu did not confirm the requested mailbox. Check the address and internal ID.");
   }
+  const rows = records.map(item => publicRecord(item, mailboxFields));
+  if (target.mailboxEmail) rows[0].email = target.mailboxEmail;
   return { data: Array.isArray(data) ? rows : rows[0] };
 }
 
@@ -83,6 +95,7 @@ function writeResult(matchesContract) {
 
 function twoFactorSetup(data) {
   if (!isRecord(data)) throw unexpectedWriteShape();
+  checkWriteOutcome(data);
   const setup = {};
   if (typeof data.isEnabled === "boolean") setup.isEnabled = data.isEnabled;
   if (typeof data.secret === "string" && data.secret.length) {
@@ -97,6 +110,7 @@ function twoFactorSetup(data) {
 function createdImpersonationToken(data) {
   if (!Array.isArray(data) || data.length !== 1) throw unexpectedWriteShape();
   const [item] = data;
+  checkWriteOutcome(item);
   const values = isRecord(item)
     ? [item.impersonationToken, item.impersonation_token, item.token]
     : [item];
@@ -119,10 +133,12 @@ function tokenValidity(data) {
 // Inbox.eu does not specify a result-item schema. Preserve per-row outcomes
 // only when the server supplies a recognizable signal, without echoing errors.
 function reportedOutcome(item, creatingMailbox = false) {
+  if (item === false) return "failed";
+  if (!isRecord(item)) return "unknown";
   const status = typeof item.status === "string" ? item.status.toLowerCase() : null;
   const errors = [item.error, item.errors, item.errorMessages].some(error =>
     error && typeof error === "object" ? Object.keys(error).length > 0 : Boolean(error));
-  const flags = [item.success, item.ok];
+  const flags = [item.success, item.ok, item.isSuccessful];
   if (creatingMailbox) flags.push(item.created);
   if (errors || flags.includes(false) || ["error", "failed", "failure"].includes(status)) {
     return "failed";
@@ -131,6 +147,25 @@ function reportedOutcome(item, creatingMailbox = false) {
     return "succeeded";
   }
   return "unknown";
+}
+
+function checkWriteOutcome(item) {
+  if (reportedOutcome(item) === "failed") {
+    throw new InboxEuError("Inbox.eu reported a failure. Check the result before retrying.");
+  }
+}
+
+function authenticationResult(data) {
+  if (!Array.isArray(data) && typeof data?.authenticated !== "boolean") throw unexpectedShape();
+  for (const item of Array.isArray(data) ? data : [data]) {
+    if (item?.authenticated === false || reportedOutcome(item) === "failed") {
+      return { authenticated: false, message: "Check your Inbox.eu API key." };
+    }
+    if (isRecord(item) && Object.hasOwn(item, "authenticated") && item.authenticated !== true) {
+      throw unexpectedShape();
+    }
+  }
+  return { authenticated: true };
 }
 
 function mailboxRow(identity, outcome, record) {
@@ -176,7 +211,7 @@ function mailboxBatch(data, requested) {
   if (Array.isArray(data)) {
     results = data.map(item => {
       const record = isRecord(item) ? item : {};
-      return mailboxRow(scalarFields(record, mailboxIdentityFields), reportedOutcome(record, true), record);
+      return mailboxRow(scalarFields(record, mailboxIdentityFields), reportedOutcome(item, true), record);
     });
   } else if (Array.isArray(data?.created) && Array.isArray(data?.failed)) {
     results = data.created.map(item => groupedMailboxRow(item, "created"))
@@ -195,10 +230,7 @@ export function projectResult(name, { status, data: envelope, source }, target =
   const data = envelope.data;
   switch (name) {
     case "inboxeu_check_auth":
-      if (Array.isArray(data)) return { authenticated: true };
-      if (typeof data?.authenticated !== "boolean") throw unexpectedShape();
-      return data.authenticated ? { authenticated: true }
-        : { authenticated: false, message: "Check your Inbox.eu API key." };
+      return authenticationResult(data);
     case "inboxeu_check_domain":
       return { available: status === 404 };
     case "inboxeu_check_admin_email":
@@ -219,6 +251,7 @@ export function projectResult(name, { status, data: envelope, source }, target =
     case "inboxeu_get_mailbox":
       return mailboxResult(data, target);
     case "inboxeu_update_profile":
+      checkWriteOutcome(data);
       return writeResult(isRecord(data));
     case "inboxeu_delete_profile":
     case "inboxeu_delete_mailbox":
@@ -237,10 +270,7 @@ export function projectResult(name, { status, data: envelope, source }, target =
     case "inboxeu_update_mailbox":
       if (isRecord(data)) {
         // The observed object acknowledgement contains only the updated mailbox ID.
-        const id = data.id;
-        const validId = typeof id === "string" || (Number.isSafeInteger(id) && id >= 0);
-        return writeResult(Object.keys(data).length === 1 && validId &&
-          typeof userId === "string" && userId.length > 0 && String(id) === userId);
+        return writeResult(Object.keys(data).length === 1 && matchesMailboxId(data.id, userId));
       }
       // The published response uses the same array acknowledgement as the operations below.
     case "inboxeu_create_admin":
@@ -249,9 +279,7 @@ export function projectResult(name, { status, data: envelope, source }, target =
     case "inboxeu_send_mailbox_details":
     case "inboxeu_update_mailbox_filters":
     case "inboxeu_remove_domain_admin":
-      if (Array.isArray(data) && data.some(item => isRecord(item) && reportedOutcome(item) === "failed")) {
-        throw new InboxEuError("Inbox.eu reported a failure. Check the result before retrying.");
-      }
+      if (Array.isArray(data)) data.forEach(checkWriteOutcome);
       return writeResult(Array.isArray(data));
     default:
       throw new Error("Missing result projection.");

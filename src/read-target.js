@@ -18,9 +18,9 @@ export async function resolveReadTarget(resolve, args, answers, request, signal)
     }
     if (target.missing?.field === "userId" && !target.missing.choices?.length) {
       const { domainName } = target.missing;
-      const { data, total } = await listMailboxPage(request, { domainName, limit: 2 }, signal);
-      if (!total) throw new InboxEuError("No mailboxes were returned for this domain.");
-      if (total > 1) {
+      const { data, nextOffset } = await listMailboxPage(request, { domainName, limit: 2 }, signal);
+      if (!data.length) throw new InboxEuError("No mailboxes were returned for this domain.");
+      if (data.length > 1 || nextOffset !== null) {
         const examples = data.map(row => `${row.email} (ID ${row.userId})`).join(", ");
         return { answers: { ...answers, domainName }, missing: {
           field: "userId", message: `Which mailbox in ${domainName}? The directory includes ${examples}. You can also look up a full email address.`,

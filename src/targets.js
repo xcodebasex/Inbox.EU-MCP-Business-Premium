@@ -11,14 +11,13 @@ export function toolArguments(schema, defaults, domains, mailboxAddresses = new 
   const domainField = ["domainName", "hostName", "hostname"].find(field => fields[field]?.type === "string");
   const primaryDomain = domainField && defaults[domainField];
   const primaryMailbox = defaults.userId ?? soleMailbox(domains, primaryDomain);
+  const hasDefaultMailbox = Boolean(primaryDomain && primaryMailbox);
   const optional = new Set(Object.keys(defaults));
   // These inputs can be supplied interactively after tool discovery.
   if (domainField) optional.add(domainField);
   if (fields.userId) optional.add("userId");
-  if (domainField && domains.size) {
-    if (!primaryDomain) optional.delete("domainAdmin");
-    if (!primaryDomain || !primaryMailbox) optional.delete("impersonationToken");
-  }
+  if (domainField && domains.size && !primaryDomain) optional.delete("domainAdmin");
+  if (!hasDefaultMailbox) optional.delete("impersonationToken");
 
   function resolve(input, answers = {}) {
     const supplied = { ...answers, ...input };
@@ -78,11 +77,9 @@ export function toolArguments(schema, defaults, domains, mailboxAddresses = new 
     if (fields.domainAdmin && !usePrimary && !Object.hasOwn(args, "domainAdmin")) {
       throw new InputError("Specify the administrator ID for the selected domain.");
     }
-    if (defaults.impersonationToken && !Object.hasOwn(args, "impersonationToken")) {
-      const switchedMailbox = primaryMailbox !== undefined && values.userId !== primaryMailbox;
-      if (!usePrimary || switchedMailbox || (domains.size && !primaryMailbox)) {
-        throw new InputError("Supply the token issued for the selected mailbox.");
-      }
+    if (defaults.impersonationToken && !Object.hasOwn(args, "impersonationToken") &&
+        (!hasDefaultMailbox || domain !== primaryDomain || values.userId !== primaryMailbox)) {
+      throw new InputError("Supply the token issued for the selected mailbox.");
     }
     return { values };
   }

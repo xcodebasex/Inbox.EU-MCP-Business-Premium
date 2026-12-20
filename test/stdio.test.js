@@ -9,6 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 const entry = fileURLToPath(new URL("../src/index.js", import.meta.url));
 const apiRoot = "https://api.inbox.eu/api/v1";
+const firstDomainPage = apiRoot + "/domains/?limit=100&offset=0";
 const fixtureKey = "stdio-test-key";
 const readTools = [
   "inboxeu_check_admin_email", "inboxeu_check_auth", "inboxeu_check_domain",
@@ -154,8 +155,8 @@ for (const [era, mode] of [["legacy", "legacy"], ["modern", { pin: "2026-07-28" 
     const required = name => tools.find(tool => tool.name === name).inputSchema.required ?? [];
     assert.deepEqual(required("inboxeu_check_domain"), []);
     assert.deepEqual(required("inboxeu_get_mailbox"), []);
-    assert.deepEqual(required("inboxeu_invite_admin").sort(), ["email", "user"]);
-    const invite = { email: "owner@example.org", user: "fixture" };
+    assert.deepEqual(required("inboxeu_invite_admin"), ["user"]);
+    const invite = { user: "fixture" };
     assert.deepEqual(resultData(await call("inboxeu_check_domain")), { available: true });
     assert.deepEqual(resultData(await call("inboxeu_invite_admin", invite)), { success: true });
     assert.equal(forms.length, 2);
@@ -433,9 +434,32 @@ test("a key with one domain and one mailbox can read its account without configu
   assert.equal(account.data.id, 45);
   assert.equal(account.data.user, "office");
   assert.deepEqual((await requests()).map(req => [req.method, req.url]), [
-    ["GET", apiRoot + "/domains/"], ["GET", apiRoot + "/domains/"],
+    ["GET", firstDomainPage], ["GET", firstDomainPage],
     ["GET", apiRoot + "/domains/sole.example/mail_users/?limit=2&offset=0"],
     ["GET", apiRoot + "/domains/sole.example/mail_users/45"],
+  ]);
+});
+
+test("a flat directory selects only a sole mailbox and rejects a conflicting ID on the detail read", async t => {
+  const domainName = "team.example";
+  const first = { id: 45, user: "office" };
+  const second = { id: 46, user: "sales" };
+  const { call, requests } = await connectFixture(t, [
+    { body: { data: [first] } }, { body: { data: first } },
+    { body: { data: [first, second] } }, { body: { data: second } },
+  ]);
+  const read = args => call("inboxeu_get_mailbox", { domainName, ...args });
+  assert.equal(resultData(await read()).data.email, "office@team.example");
+  const choice = await read();
+  assert.equal(choice.isError, true);
+  assert.match(choice.content[0].text, /Which mailbox/);
+  const conflict = await read({ userId: "45" });
+  assert.equal(conflict.isError, true);
+  assert.match(conflict.content[0].text, /did not confirm the requested mailbox/);
+  assert.doesNotMatch(JSON.stringify(conflict), /sales|46/);
+  const directory = apiRoot + "/domains/team.example/mail_users/";
+  assert.deepEqual((await requests()).map(req => req.url), [
+    directory + "?limit=2&offset=0", directory + "45", directory + "?limit=2&offset=0", directory + "45",
   ]);
 });
 
@@ -457,7 +481,7 @@ test("unconfigured ambiguous targets ask which discovered domain or mailbox to u
   assert.match(mailbox.content[0].text, /45/);
   assert.match(mailbox.content[0].text, /46/);
   assert.deepEqual((await requests()).map(req => req.url), [
-    apiRoot + "/domains/", apiRoot + "/domains/first.example/mail_users/?limit=2&offset=0",
+    firstDomainPage, apiRoot + "/domains/first.example/mail_users/?limit=2&offset=0",
   ]);
 });
 
@@ -470,7 +494,7 @@ test("directory access failures leave omitted read targets available for manual 
   assert.equal(mailbox.isError, true);
   assert.match(mailbox.content[0].text, /userId/);
   assert.deepEqual((await requests()).map(req => req.url), [
-    apiRoot + "/domains/", apiRoot + "/domains/example.org/mail_users/?limit=2&offset=0",
+    firstDomainPage, apiRoot + "/domains/example.org/mail_users/?limit=2&offset=0",
   ]);
 });
 
@@ -489,7 +513,7 @@ test("answering a mailbox prompt keeps the sole domain that supplied its choices
   });
   assert.equal(resultData(await call("inboxeu_get_mailbox")).data.user, "sales");
   assert.deepEqual((await requests()).map(req => req.url), [
-    apiRoot + "/domains/", apiRoot + "/domains/team.example/mail_users/?limit=2&offset=0",
+    firstDomainPage, apiRoot + "/domains/team.example/mail_users/?limit=2&offset=0",
     apiRoot + "/domains/team.example/mail_users/46",
   ]);
 });
@@ -809,8 +833,13 @@ test("full launch dispatches mailbox details and deletion to Inbox.eu over HTTPS
     { body: { data: [] } }, { body: { data: true } },
   ], { accessMode: "read-only", cliMode: "full" });
   const mailbox = { domainName: "example.org", userId: "42" };
-  // The provider's MailUserDetails schema is an open object.
-  const body = { fixtureField: "value" };
+  const body = { contactEmail: "owner@example.org", newUser: false };
+  for (const invalid of [{}, { ...body, newUser: "false" }, { ...body, contactEmail: "a,b@example.org" }]) {
+    const response = await call("inboxeu_send_mailbox_details", { ...mailbox, body: invalid });
+    assert.equal(response.isError, true);
+    assert.doesNotMatch(response.content[0].text, /@example|\b\d{3}\b/);
+  }
+  assert.deepEqual(await requests(), []);
   assert.deepEqual(resultData(await call("inboxeu_send_mailbox_details", { ...mailbox, body })), { success: true });
   assert.deepEqual(resultData(await call("inboxeu_delete_mailbox", mailbox)), { success: true });
   assert.deepEqual((await requests()).map(({ url, method, body }) => ({ url, method, body })), [

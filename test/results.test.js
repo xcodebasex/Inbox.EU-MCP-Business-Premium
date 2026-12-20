@@ -28,6 +28,22 @@ test("address lookups confirm the returned mailbox and expose only public metada
   }
 });
 
+test("ID-only lookups verify a single mailbox and reject conflicting identities", () => {
+  const lookup = (data, userId = "42") => projectResult("inboxeu_get_mailbox", { data: { data } },
+    { domainName: "example.org", userId });
+  const row = { id: 42, userId: "42", user: "info", email: "info@example.org" };
+  assert.deepEqual(lookup([row]), { data: [row] });
+  assert.deepEqual(lookup({ userId: "0042" }, "0042"), { data: { userId: "0042" } });
+  for (const data of [[], [row, row], { user: "info" }, { id: 43 }, { ...row, userId: "0042" },
+    { ...row, userId: [42] }, { ...row, domainName: "other.example" }, { id: 42, email: "info@other.example" },
+    { ...row, username: "different" }]) {
+    assert.throws(() => lookup(data), /did not confirm the requested mailbox/);
+  }
+  for (const id of [true, -1, 1.5, 2 ** 53]) {
+    assert.throws(() => lookup({ id }, String(id)), /did not confirm the requested mailbox/);
+  }
+});
+
 test("only public profile preferences are returned and malformed 2FA state is never reported as disabled", () => {
   const profile = { id: 1, domainSuperpass: { admin: "secret" }, prefs: { itemsPerPage: 20, session: "secret" } };
   assert.deepEqual(project("inboxeu_get_profile", profile), { data: { id: 1, prefs: { itemsPerPage: 20 } } });
@@ -40,7 +56,11 @@ test("authentication preserves the explicit boolean and accepts the documented a
   assert.deepEqual(project("inboxeu_check_auth", { authenticated: false, token: "private" }),
     { authenticated: false, message: "Check your Inbox.eu API key." });
   assert.deepEqual(project("inboxeu_check_auth", []), { authenticated: true });
-  for (const data of [null, true, false, {}, { authenticated: "false" }, { authenticated: 1 }]) {
+  assert.deepEqual(project("inboxeu_check_auth", [{ authenticated: true }]), { authenticated: true });
+  for (const data of [[false], [{ authenticated: false }], [{ isSuccessful: false }], { authenticated: true, error: "private" }]) {
+    assert.deepEqual(project("inboxeu_check_auth", data), { authenticated: false, message: "Check your Inbox.eu API key." });
+  }
+  for (const data of [null, true, false, {}, { authenticated: "false" }, { authenticated: 1 }, [{ authenticated: "false" }]]) {
     assert.throws(() => project("inboxeu_check_auth", data), /unexpected response/);
   }
 });
@@ -49,6 +69,19 @@ test("unexpected success payloads do not confirm writes", () => {
   assert.throws(() => project("inboxeu_update_profile", null), /before retrying/);
   assert.throws(() => project("inboxeu_create_admin", false), /before retrying/);
   assert.deepEqual(project("inboxeu_create_admin", [{ password: "private" }]), { success: true });
+});
+
+test("explicit failures override write acknowledgements and withhold provider details", () => {
+  for (const [tool, data] of [
+    ["inboxeu_update_profile", { success: false, error: "private" }],
+    ["inboxeu_update_mailbox", [false]],
+    ["inboxeu_invite_admin", [{ success: true, isSuccessful: false }]],
+    ["inboxeu_enable_2fa", { secret: "private", isSuccessful: false }],
+    ["inboxeu_create_impersonation_token", [{ token: "private", ok: false }]],
+  ]) {
+    assert.throws(() => project(tool, data), { message: "Inbox.eu reported a failure. Check the result before retrying." });
+  }
+  assert.equal(project("inboxeu_create_mailboxes", [false, { isSuccessful: false }]).summary.failed, 2);
 });
 
 test("only explicit 2FA setup returns enrollment material, with a single usable representation", () => {
