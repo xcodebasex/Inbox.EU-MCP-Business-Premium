@@ -41,6 +41,7 @@ function installFixture(replies, logPath, auditLog, { appendFileSync, mkdirSync,
       renameSync(auditLog, auditLog + ".retained");
       mkdirSync(auditLog);
     }
+    if (reply.dropResponse) throw new Error("Fixture transport failed");
     return Response.json(reply.body ?? {}, { status: reply.status ?? 200 });
   };
 }
@@ -956,8 +957,38 @@ test("partial results and an inconclusive token check have readable text and str
   });
   assert.equal(check.structuredContent.valid, null);
   assert.equal(check.content[0].text, "Inbox.eu did not report whether the token is valid.");
+  assert.equal(check.content[1]?.text, "Local audit reference: " + check.structuredContent.auditActionId);
   assert.doesNotMatch(JSON.stringify(check), /httpStatus|\b200\b|fixture-token/);
 });
+
+for (const kind of ["missing", "unknown", "failed"]) {
+  test(`partial mailbox batch with row state ${kind} returns a reference only when unresolved`, async t => {
+    const rows = [{ user: "fixture-one", success: true }];
+    if (kind === "unknown") rows.push({ user: "fixture-two" });
+    if (kind === "failed") rows.push({ user: "fixture-two", success: false });
+    const { call, requests, auditLog } = await connectFixture(t, [{ body: { data: rows } }], { accessMode: "full" });
+    const result = await call("inboxeu_create_mailboxes", {
+      domainName: "example.org", body: [{ user: "fixture-one" }, { user: "fixture-two" }],
+    });
+    const unresolved = kind !== "failed";
+    assert.notEqual(result.isError, true);
+    assert.equal(result.content[0].text, unresolved ? "1 created, 0 failed, 1 unconfirmed." : "1 created, 1 failed, 0 unconfirmed.");
+    assert.equal((await requests()).length, 1);
+    const raw = await readFile(auditLog, "utf8");
+    assert.doesNotMatch(raw, /fixture-one|fixture-two/);
+    const events = raw.trimEnd().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(events.map(e => [e.event, e.actionId, e.status]), [
+      ["attempt", events[0].actionId, undefined], ["outcome", events[0].actionId, "partial"],
+    ]);
+    if (unresolved) {
+      assert.equal(result.structuredContent.auditActionId, events[0].actionId);
+      assert.equal(result.content[1]?.text, "Local audit reference: " + events[0].actionId);
+    } else {
+      assert.equal(result.structuredContent.auditActionId, undefined);
+      assert.equal(result.content.length, 1);
+    }
+  });
+}
 
 test("the action audit records targets and outcomes but no secrets, request bodies or read actions", async t => {
   const { call, auditLog } = await connectFixture(t, [
@@ -1000,12 +1031,37 @@ test("the action audit records targets and outcomes but no secrets, request bodi
   }
 });
 
+test("uncertain writes return distinct references to their saved audit attempts", async t => {
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { dropResponse: true }, { dropResponse: true },
+  ], { accessMode: "full" });
+  const target = { domainName: "example.org", userId: "42" };
+  const ids = [];
+  for (let i = 0; i < 2; i++) {
+    const result = await call("inboxeu_delete_mailbox", target);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /Check Inbox\.eu before retrying/);
+    const id = result.structuredContent?.auditActionId;
+    assert.match(id ?? "", /^[0-9a-f-]{36}$/);
+    assert.equal(result.content[1]?.text, "Local audit reference: " + id);
+    ids.push(id);
+    assert.equal((await requests()).length, i + 1);
+  }
+  assert.notEqual(ids[0], ids[1]);
+  const events = (await readFile(auditLog, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.map(e => [e.event, e.actionId, e.status]), [
+    ["attempt", ids[0], undefined], ["outcome", ids[0], "unconfirmed"],
+    ["attempt", ids[1], undefined], ["outcome", ids[1], "unconfirmed"],
+  ]);
+});
+
 test("an unavailable audit directory prevents deletion before the HTTP request", async t => {
   const { call, requests, auditDirectory } = await connectFixture(t, [], { accessMode: "full" });
   await writeFile(auditDirectory, "not a directory");
   const result = await call("inboxeu_delete_mailbox", { domainName: "example.org", userId: "42" });
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /not sent.*audit log/);
+  assert.doesNotMatch(JSON.stringify(result), /auditActionId/);
   assert.deepEqual(await requests(), []);
 });
 
@@ -1030,6 +1086,8 @@ for (const providerSuccess of [true, false]) {
       ["DELETE", apiRoot + "/domains/example.org/mail_users/42"],
     ]);
     const entry = JSON.parse(await readFile(auditLog + ".retained", "utf8"));
+    assert.equal(result.structuredContent?.auditActionId, entry.actionId);
+    assert.equal(result.content[1]?.text, "Local audit reference: " + entry.actionId);
     assert.equal(entry.event, "attempt");
     assert.equal(entry.operation, "inboxeu_delete_mailbox");
     assert.deepEqual(entry.target, target);

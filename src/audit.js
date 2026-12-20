@@ -8,7 +8,15 @@ export const auditDirectoryName = ".inboxeu-audit";
 export const auditLogName = "actions.jsonl";
 export const auditIncomplete = "The action was sent, but its audit outcome could not be saved. Check Inbox.eu before retrying.";
 
+const auditNotSent = "The action was not sent, and its audit outcome could not be saved. Check the local audit log location and permissions.";
+
 export class AuditError extends Error {}
+export class AuditedActionError extends Error {
+  constructor(cause, auditActionId) {
+    super("Audited Inbox.eu action failed.", { cause });
+    this.auditActionId = auditActionId;
+  }
+}
 
 function assertPrivate(stat, expectedType) {
   const validType = expectedType === "directory" ? stat.isDirectory() : stat.isFile() && stat.nlink === 1;
@@ -64,6 +72,10 @@ function targetFor(operation, args, apiKey) {
   return target;
 }
 
+export function unconfirmedBatchCount({ unknown, requested, reported }) {
+  return unknown + Math.max(0, requested - reported);
+}
+
 function outcomeFor(result) {
   if (result.success === false) return "rejected";
   if (result.valid === null) return "unconfirmed";
@@ -85,22 +97,27 @@ export async function auditAction({ directory, operation, args, apiKey, perform 
     throw new AuditError("Inbox.eu action was not sent: could not write the local audit log. Check its location and permissions.");
   }
   let result;
+  let dispatched = false;
+  const markDispatched = () => { dispatched = true; };
   try {
-    result = await perform();
+    result = await perform(markDispatched);
   } catch (error) {
-    const httpStatus = Number.isInteger(error?.httpStatus) ? error.httpStatus : undefined;
+    const httpStatus = dispatched && Number.isInteger(error?.httpStatus) ? error.httpStatus : undefined;
     try {
-      await write({ event: "outcome", status: "unconfirmed", httpStatus });
+      await write({ event: "outcome", status: dispatched ? "unconfirmed" : "not_sent", httpStatus });
     } catch {
-      throw new AuditError(auditIncomplete);
+      if (!dispatched) throw new AuditError(auditNotSent);
+      throw new AuditedActionError(new AuditError(auditIncomplete), actionId);
     }
-    throw error;
+    throw dispatched ? new AuditedActionError(error, actionId) : error;
   }
   const status = outcomeFor(result);
   try {
     await write({ event: "outcome", status });
   } catch {
-    return { ...result, auditWarning: auditIncomplete };
+    return { ...result, auditWarning: auditIncomplete, auditActionId: actionId };
   }
-  return result;
+  const needsReference = status === "unconfirmed" ||
+    (status === "partial" && unconfirmedBatchCount(result.summary) > 0);
+  return needsReference ? { ...result, auditActionId: actionId } : result;
 }
