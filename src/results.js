@@ -81,7 +81,8 @@ function mailboxResult(data, target) {
   const records = Array.isArray(data) ? data : [data];
   if ((target.userId !== undefined || target.mailboxEmail !== undefined) &&
       (records.length !== 1 || !matchesMailbox(records[0], target))) {
-    throw new InboxEuError("Inbox.eu did not confirm the requested mailbox. Check the address and internal ID.");
+    const field = target.mailboxEmail ? "address" : "domain";
+    throw new InboxEuError(`Inbox.eu did not confirm the requested mailbox. Check the ${field} and internal ID.`);
   }
   const rows = records.map(item => publicRecord(item, mailboxFields));
   if (target.mailboxEmail) rows[0].email = target.mailboxEmail;
