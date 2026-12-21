@@ -42,6 +42,8 @@ function installFixture(replies, logPath, auditLog, { appendFileSync, mkdirSync,
       mkdirSync(auditLog);
     }
     if (reply.dropResponse) throw new Error("Fixture transport failed");
+    if (reply.html) return new Response(reply.html, { headers: { "content-type": "text/html" } });
+    if (reply.oversized) return Response.json({ data: "x".repeat(1024 * 1024) });
     return Response.json(reply.body ?? {}, { status: reply.status ?? 200 });
   };
 }
@@ -1385,4 +1387,46 @@ test("rate-limited writes ask to verify before retrying without retrying or chan
     assert.equal(events[i].event, "attempt");
     assert.equal(events[i].actionId, events[i + 1].actionId);
   }
+});
+
+test("the action journal keeps received status on unreadable write replies", async t => {
+  const marker = "fixture-private-reply-content";
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { html: "<html>" + marker + "</html>" },
+    { body: { unexpected: marker } },
+    { oversized: true },
+    { status: 503 },
+    { dropResponse: true },
+    { body: { data: true } },
+    { oversized: true },
+  ], { accessMode: "full" });
+  const mailbox = { domainName: "example.org", userId: "42" };
+  const writes = [];
+  for (let i = 0; i < 6; i++) writes.push(await call("inboxeu_delete_mailbox", mailbox));
+  const read = await call("inboxeu_get_mailbox", mailbox);
+  assert.equal(read.isError, true);
+  assert.match(read.content[0].text, /Request a smaller page/);
+  assert.deepEqual((await requests()).map(req => req.method), [...Array(6).fill("DELETE"), "GET"]);
+
+  const raw = await readFile(auditLog, "utf8");
+  assert.ok(!raw.includes(marker));
+  assert.ok(!JSON.stringify(writes).includes(marker));
+  const events = raw.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, 12);
+  assert.deepEqual(events.filter(event => event.event === "outcome").map(event => [event.status, event.httpStatus]), [
+    ["unconfirmed", 200], ["unconfirmed", 200], ["unconfirmed", 200],
+    ["unconfirmed", 503], ["unconfirmed", undefined], ["confirmed", undefined],
+  ]);
+  assert.equal(new Set(events.map(event => event.actionId)).size, 6);
+  for (const [i, write] of writes.entries()) {
+    assert.equal(events[2 * i].event, "attempt");
+    assert.equal(events[2 * i].actionId, events[2 * i + 1].actionId);
+    if (i === 5) continue;
+    assert.equal(write.isError, true);
+    assert.equal(write.structuredContent.auditActionId, events[2 * i].actionId);
+    assert.match(write.content[0].text, /Check Inbox\.eu before retrying\./);
+  }
+  assert.equal(resultData(writes[5]).success, true);
+  assert.match(writes[2].content[0].text, /response exceeds 1 MiB/);
+  assert.doesNotMatch(writes[2].content[0].text, /smaller page/);
 });
