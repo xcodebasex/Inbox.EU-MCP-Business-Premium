@@ -39,7 +39,7 @@ function compareForm(actual, reference) {
 test("supported operations match the current OpenAPI paths, required parameters and request bodies", () => {
   // Keep the scope explicit when Inbox.eu changes its published API.
   const outsideCatalog = new Set([
-    "post_v1_domain_create", "get_v1_domain_get", "delete_v1_domain_delete",
+    "post_v1_domain_create", "delete_v1_domain_delete",
     "get_v1_domain_validation_list", "get_v1_domain_validation_validate",
     "post_v1_mail_users_create", "get_v1_domain_name_admin_list",
     "get_v1_domain_list_lookup", "get_v1_domain_get_ns_status", "get_v1_domain_get_mx_status",
@@ -106,6 +106,7 @@ test("wire requests retain documented paths, encoded IDs, queries and JSON bodie
     ["inboxeu_get_mailbox", { domainName: "EXAMPLE.org", userId: "12?name#x", mailboxEmail: "sales@example.org" },
       { path: "/api/v1/domains/example.org/mail_users/12%3Fname%23x" }],
     ["inboxeu_list_domains", {}, { path: "/api/v1/domains/" }],
+    ["inboxeu_get_domain", { domainName: "BÜCHER.example." }, { path: "/api/v1/domains/xn--bcher-kva.example" }],
     ["inboxeu_list_mailboxes", { domainName: "EXAMPLE.org", limit: 100, offset: 10 },
       { path: "/api/v1/domains/example.org/mail_users/", query: { limit: 100, offset: 10 } }],
     ["inboxeu_list_invoices", { domainName: "example.org", ...query },

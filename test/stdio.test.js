@@ -13,7 +13,7 @@ const firstDomainPage = apiRoot + "/domains/?limit=100&offset=0";
 const fixtureKey = "stdio-test-key";
 const readTools = [
   "inboxeu_check_admin_email", "inboxeu_check_auth", "inboxeu_check_domain",
-  "inboxeu_get_2fa_status", "inboxeu_get_admin", "inboxeu_get_domain_admin",
+  "inboxeu_get_2fa_status", "inboxeu_get_admin", "inboxeu_get_domain", "inboxeu_get_domain_admin",
   "inboxeu_get_mailbox", "inboxeu_get_profile", "inboxeu_list_domains", "inboxeu_list_invoices", "inboxeu_list_mailboxes",
 ];
 const writeTools = [
@@ -1385,4 +1385,52 @@ test("rate-limited writes ask to verify before retrying without retrying or chan
     assert.equal(events[i].event, "attempt");
     assert.equal(events[i].actionId, events[i + 1].actionId);
   }
+});
+
+test("read-only domain details verify the name and expose only operational metadata", async t => {
+  const hints = { domainId: 12, status: 0, quota: 4, validationToken: "fixture-validation-token",
+    company: { name: "fixture-company" }, createdBy: "fixture-creator",
+    domainValidations: [{ domain: { validationToken: "fixture-nested-token" } }] };
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { body: { data: { name: "BÜCHER.example", ...hints } } },
+    { body: { data: { name: "different.example", ...hints } } },
+    { body: { data: [{ name: "BÜCHER.example" }] } },
+    { body: { data: { name: "bücher.example", domainId: -1, status: "0", quota: {} } } },
+    { body: { data: { name: "https://bücher.example" } } },
+  ], { accessMode: "full", defaults: { INBOXEU_DOMAIN_NAME: "bücher.example" } });
+  const args = { domainName: "bücher.example." };
+  assert.deepEqual(resultData(await call("inboxeu_get_domain", args)), {
+    data: { name: "xn--bcher-kva.example", domainId: 12, status: 0, quota: 4 },
+  });
+  const mismatch = await call("inboxeu_get_domain", args);
+  assert.equal(mismatch.isError, true);
+  assert.match(mismatch.content[0].text, /did not confirm the requested domain/);
+  const malformed = await call("inboxeu_get_domain", args);
+  assert.equal(malformed.isError, true);
+  assert.match(malformed.content[0].text, /unexpected response/);
+  assert.deepEqual(resultData(await call("inboxeu_get_domain")), { data: { name: "xn--bcher-kva.example" } });
+  assert.equal((await call("inboxeu_get_domain", args)).isError, true);
+  await assert.rejects(readFile(auditLog), { code: "ENOENT" });
+  assert.deepEqual((await requests()).map(req => [req.method, req.url]),
+    Array.from({ length: 5 }, () => ["GET", apiRoot + "/domains/xn--bcher-kva.example"]));
+});
+
+test("domain details clarify multiple configured domains without dispatching prematurely", async t => {
+  const forms = [];
+  const { call, requests } = await connectFixture(t, [
+    { body: { data: { name: "second.example", quota: 4 } } },
+  ], {
+    defaults: { INBOXEU_DOMAINS: JSON.stringify({ "first.example": ["1"], "second.example": ["2"] }) },
+    onElicit: async form => {
+      forms.push(form);
+      assert.equal((await requests()).length, 0);
+      return { action: "accept", content: { domainName: "second.example" } };
+    },
+  });
+  assert.deepEqual(resultData(await call("inboxeu_get_domain")), { data: { name: "second.example", quota: 4 } });
+  assert.equal(forms.length, 1);
+  assertTargetForm(forms[0], "domainName");
+  assert.deepEqual((await requests()).map(req => [req.method, req.url]), [
+    ["GET", apiRoot + "/domains/second.example"],
+  ]);
 });

@@ -2,11 +2,11 @@
 
 [Russian-language guide](./README.ru.md)
 
-Use this local Model Context Protocol (MCP) server to manage Inbox.eu Business Premium domains and mailboxes. It starts in `read-only` mode with eleven tools for checking access and looking up administrators, mailboxes, and invoices. Switch to `full` to enable all 25 tools, including mailbox updates, account deletion, and email invitations. Your Inbox.eu API key determines which operations the service allows.
+Use this local Model Context Protocol (MCP) server to manage Inbox.eu Business Premium domains and mailboxes. It starts in `read-only` mode with twelve tools for checking access and looking up domains, administrators, mailboxes, and invoices. Switch to `full` to enable all 26 tools, including mailbox updates, account deletion, and email invitations. Your Inbox.eu API key determines which operations the service allows.
 
 The server requires **Node.js 22 or later**. Your MCP client starts it as a local process and communicates over `stdio`. The server sends API requests over HTTPS to `https://api.inbox.eu` and verifies the TLS certificate.
 
-The bundled Inbox.eu OpenAPI specification (version 1.0.0) describes 38 operations across 28 paths. Of the 25 MCP tools, 22 use documented operations. The domain availability check and both mailbox sign-in token tools use older routes omitted from the current specification. The server keeps them for compatibility, but Inbox.eu may no longer support them. [Bundled specification](./inboxeu-openapi.json) · [Upstream specification](https://api.inbox.eu/api/v1/doc.json)
+The bundled Inbox.eu OpenAPI specification (version 1.0.0) describes 38 operations across 28 paths. Of the 26 MCP tools, 23 use documented operations. The domain availability check and both mailbox sign-in token tools use older routes omitted from the current specification. The server keeps them for compatibility, but Inbox.eu may no longer support them. [Bundled specification](./inboxeu-openapi.json) · [Upstream specification](https://api.inbox.eu/api/v1/doc.json)
 
 ## Install and run locally
 
@@ -70,7 +70,7 @@ In Windows PowerShell, you can use `npm.cmd run plugin:desktop`.
 
 1. Restart ChatGPT Desktop and open the project folder in **Work** mode.
 2. Open **Plugins**, choose **Inbox.eu Local** from the marketplace selector, and install **Inbox.eu Business**. [OpenAI’s local marketplace guide](https://developers.openai.com/plugins/build/plugins#install-a-local-plugin-manually)
-3. In a new local **Work** chat in the project, type `@Inbox.eu` and select **Inbox.eu Business** under **Plugins**. Ask “Call `inboxeu_check_auth` with `{}`.” A valid key returns `{"authenticated":true}`. To check the installation before adding a key, ask for the list of Inbox.eu tools. The default `read-only` mode exposes eleven. [Selecting a plugin in Work](https://learn.chatgpt.com/docs/build-plugins#using-a-plugin)
+3. In a new local **Work** chat in the project, type `@Inbox.eu` and select **Inbox.eu Business** under **Plugins**. Ask “Call `inboxeu_check_auth` with `{}`.” A valid key returns `{"authenticated":true}`. To check the installation before adding a key, ask for the list of Inbox.eu tools. The default `read-only` mode exposes twelve. [Selecting a plugin in Work](https://learn.chatgpt.com/docs/build-plugins#using-a-plugin)
 
 The plugin runs `node` from your system PATH and launches the existing `src/index.js`. The server reads the original `.env` beside `package.json`. Tool results returned to ChatGPT can include mailbox data. If you move the project, rerun the preparation command from its new folder and reinstall the plugin. If ChatGPT cannot find Node.js, add it to your PATH and restart the desktop app.
 
@@ -115,7 +115,7 @@ In a client that supports local MCP servers, add a server named `inboxeu`, choos
 
 On Windows, a path such as `C:/Projects/Inbox.EU-MCP-Business-Premium/src/index.js` works. If your client cannot find `node`, use the absolute path to the executable. You can find it with `(Get-Command node).Source` in PowerShell or `command -v node` on macOS and Linux.
 
-Restart the connection and open the client's tool list (`tools/list`). In `read-only` mode you should see eleven tools, even before adding a key. To verify the key itself, call `inboxeu_check_auth` with `{}`. A valid key returns `{"authenticated":true}`.
+Restart the connection and open the client's tool list (`tools/list`). In `read-only` mode you should see twelve tools, even before adding a key. To verify the key itself, call `inboxeu_check_auth` with `{}`. A valid key returns `{"authenticated":true}`.
 
 All `INBOXEU_*` settings come from one file. The default is `.env` beside `package.json`, regardless of the client's working directory. To keep it elsewhere, pass the absolute path with `--env-file`.
 
@@ -127,8 +127,8 @@ Set `INBOXEU_MODE` in `.env` and restart the server after a change.
 
 | Mode | Tools available |
 | --- | --- |
-| `read-only` (default) | Eleven read tools. The server rejects a direct call to a write tool before contacting Inbox.eu. |
-| `full` | All 25 tools. Write operations still require the corresponding permissions in Inbox.eu. |
+| `read-only` (default) | Twelve read tools. The server rejects a direct call to a write tool before contacting Inbox.eu. |
+| `full` | All 26 tools. Write operations still require the corresponding permissions in Inbox.eu. |
 
 To pin a launch to read-only mode and select a private configuration file, run the following command from the project directory, using the path to your file. In a client configuration, append the same options and values to the arguments array as separate strings.
 
@@ -256,6 +256,7 @@ Inbox.eu documents both directory requests, `GET /api/v1/domains/` and `GET /api
 | `inboxeu_get_admin` | `domainAdmin` | Returns an administrator's profile by ID. If Inbox.eu denies the global lookup, the tool checks the configured default or sole domain. Without a default domain it checks the current profile. Either fallback must return the requested ID. |
 | `inboxeu_get_domain_admin` | `domainName`, `domainAdmin` | Returns the administrator's profile for the specified domain. |
 | `inboxeu_list_domains` | None | Returns the names of domains the API key can access in `domains`. |
+| `inboxeu_get_domain` | `domainName` | Returns the verified domain name and available numeric ID, status code and quota. Validation tokens and other provider details are omitted. |
 | `inboxeu_list_mailboxes` | `domainName`, optional `limit` and `offset` | Lists mailbox addresses and internal IDs in the selected domain, with pagination. |
 | `inboxeu_get_mailbox` | `mailboxEmail`, or `domainName` and `userId` | Returns administrative details for one mailbox. An address lookup discovers the internal ID when needed and verifies the identity in the response. |
 | `inboxeu_list_invoices` | `domainName` and optional `limit`, `offset`, `unexpired`, `order_column`, `order_direction` | Returns one page of invoices for the domain. |
