@@ -9,6 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 const entry = fileURLToPath(new URL("../src/index.js", import.meta.url));
 const apiRoot = "https://api.inbox.eu/api/v1";
+const firstDomainPage = apiRoot + "/domains/?limit=100&offset=0";
 const fixtureKey = "stdio-test-key";
 const readTools = [
   "inboxeu_check_admin_email", "inboxeu_check_auth", "inboxeu_check_domain",
@@ -40,6 +41,7 @@ function installFixture(replies, logPath, auditLog, { appendFileSync, mkdirSync,
       renameSync(auditLog, auditLog + ".retained");
       mkdirSync(auditLog);
     }
+    if (reply.dropResponse) throw new Error("Fixture transport failed");
     return Response.json(reply.body ?? {}, { status: reply.status ?? 200 });
   };
 }
@@ -154,8 +156,8 @@ for (const [era, mode] of [["legacy", "legacy"], ["modern", { pin: "2026-07-28" 
     const required = name => tools.find(tool => tool.name === name).inputSchema.required ?? [];
     assert.deepEqual(required("inboxeu_check_domain"), []);
     assert.deepEqual(required("inboxeu_get_mailbox"), []);
-    assert.deepEqual(required("inboxeu_invite_admin").sort(), ["email", "user"]);
-    const invite = { email: "owner@example.org", user: "fixture" };
+    assert.deepEqual(required("inboxeu_invite_admin"), ["user"]);
+    const invite = { user: "fixture" };
     assert.deepEqual(resultData(await call("inboxeu_check_domain")), { available: true });
     assert.deepEqual(resultData(await call("inboxeu_invite_admin", invite)), { success: true });
     assert.equal(forms.length, 2);
@@ -204,11 +206,61 @@ for (const [era, mode] of [["legacy", "legacy"], ["modern", { pin: "2026-07-28" 
     assert.deepEqual(await requests(), []);
   });
 
-  test(`${era} gives a client without form support a question and the argument for retrying`, async t => {
-    const { call, requests } = await connectFixture(t, [], {
-      accessMode: "full", mode, capabilities: { elicitation: { url: {} } },
+  test(`${era} requires a deletion target even when a mailbox is configured`, async t => {
+    const domainName = "primary.example";
+    const userId = "007";
+    const answers = [
+      { action: "accept", content: { domainName } },
+      { action: "cancel" },
+      { action: "accept", content: { domainName } },
+      { action: "accept", content: { userId } },
+    ];
+    const forms = [];
+    const { call, requests, auditLog } = await connectFixture(t, [{ body: { data: true } }], {
+      accessMode: "full", mode, defaults: {
+        INBOXEU_DOMAIN_NAME: domainName,
+        INBOXEU_USER_ID: userId,
+        INBOXEU_DOMAINS: JSON.stringify({ [domainName]: [userId], "other.example": ["008"] }),
+      },
+      onElicit: async form => {
+        forms.push(form);
+        assert.deepEqual(await requests(), []);
+        await assert.rejects(readFile(auditLog, "utf8"), { code: "ENOENT" });
+        return answers.shift();
+      },
     });
-    for (const [args, field] of [[{}, "domainName"], [{ domainName: "team.example" }, "userId"]]) {
+    const first = await call("inboxeu_delete_mailbox");
+    assert.equal(first.isError, true);
+    assert.deepEqual(await requests(), []);
+    await assert.rejects(readFile(auditLog, "utf8"), { code: "ENOENT" });
+    assert.deepEqual(resultData(await call("inboxeu_delete_mailbox")), { success: true });
+    assert.equal(forms.length, 4);
+    ["domainName", "userId", "domainName", "userId"].forEach((field, i) => assertTargetForm(forms[i], field));
+    assert.deepEqual((await requests()).map(({ method, url }) => [method, url]), [
+      ["DELETE", apiRoot + "/domains/primary.example/mail_users/007"],
+    ]);
+    const entries = (await readFile(auditLog, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+    assert.equal(entries.length, 2);
+    const [attempt, outcome] = entries;
+    assert.deepEqual(attempt.target, { domainName, userId });
+    assert.equal(attempt.event, "attempt");
+    assert.equal(outcome.event, "outcome");
+    assert.equal(outcome.actionId, attempt.actionId);
+    assert.equal(outcome.status, "confirmed");
+  });
+
+  test(`${era} gives a client without form support a question and the argument for retrying`, async t => {
+    const { call, requests, auditLog } = await connectFixture(t, [{ body: { data: { id: "007" } } }], {
+      accessMode: "full", mode, capabilities: { elicitation: { url: {} } }, defaults: {
+        INBOXEU_DOMAIN_NAME: "primary.example",
+        INBOXEU_USER_ID: "007",
+        INBOXEU_DOMAINS: '{"primary.example":["007"],"team.example":["008"]}',
+      },
+    });
+    for (const [args, field] of [
+      [{}, "domainName"], [{ userId: "007" }, "domainName"],
+      [{ domainName: "primary.example" }, "userId"], [{ domainName: "team.example" }, "userId"],
+    ]) {
       const result = await call("inboxeu_delete_mailbox", args);
       assert.equal(result.isError, true);
       assert.match(result.content[0].text, /\?/);
@@ -216,6 +268,11 @@ for (const [era, mode] of [["legacy", "legacy"], ["modern", { pin: "2026-07-28" 
       assert.match(result.content[0].text, /retry|again/i);
     }
     assert.deepEqual(await requests(), []);
+    await assert.rejects(readFile(auditLog, "utf8"), { code: "ENOENT" });
+    assert.deepEqual(resultData(await call("inboxeu_get_mailbox")), { data: { id: "007" } });
+    assert.deepEqual((await requests()).map(({ method, url }) => [method, url]), [
+      ["GET", apiRoot + "/domains/primary.example/mail_users/007"],
+    ]);
   });
 }
 
@@ -313,6 +370,40 @@ test("read-only mailbox lookup takes both path parameters from the configured fi
   ]);
 });
 
+test("direct mailbox lookup rejects contradictory records without disclosing them", async t => {
+  const match = { id: "0042", userId: "0042", domainName: "EXAMPLE.ORG", user: "office" };
+  const accepted = [match, [match]];
+  const rejected = [
+    [{ user: "legacy" }], [],
+    [{ userId: "42", user: "fixture-private-wrong-mailbox" }],
+    { ...match, userId: "42" },
+    { ...match, domainName: "fixture-private.example" },
+    [{ ...match, id: "42" }, match],
+    { ...match, id: { value: "0042" } },
+  ];
+  const { call, requests } = await connectFixture(t,
+    [...accepted, ...rejected, { id: 42, userId: "42", user: "office" }]
+      .map(data => ({ body: { data } })));
+  const args = { domainName: "example.org", userId: "0042" };
+  for (const data of accepted) {
+    assert.deepEqual(resultData(await call("inboxeu_get_mailbox", args)), { data });
+  }
+  for (const _ of rejected) {
+    const result = await call("inboxeu_get_mailbox", args);
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, "Inbox.eu did not confirm the requested mailbox. Check the domain and internal ID.");
+    assert.equal(result.structuredContent, undefined);
+    assert.doesNotMatch(JSON.stringify(result), /fixture-private/);
+  }
+  assert.equal(resultData(await call("inboxeu_get_mailbox", { ...args, userId: "42" })).data.id, 42);
+  assert.deepEqual((await requests()).map(req => [req.method, req.url]), [
+    ...Array.from({ length: accepted.length + rejected.length }, () => [
+      "GET", apiRoot + "/domains/example.org/mail_users/0042",
+    ]),
+    ["GET", apiRoot + "/domains/example.org/mail_users/42"],
+  ]);
+});
+
 test("a single listed domain supplies the domain for a read without exposing its name in the catalog", async t => {
   const domain = "bücher.example";
   const { client, call, requests } = await connectFixture(t, [{ status: 404, body: { data: [] } }], {
@@ -398,29 +489,6 @@ test("an unmapped address resolves through the live directory in clients with th
   ]);
 });
 
-test("read-only domain details verify the name and expose only operational metadata", async t => {
-  const hints = { domainId: 12, status: 0, quota: 4, validationToken: "fixture-validation-token",
-    company: { name: "fixture-company" }, createdBy: "fixture-creator",
-    domainValidations: [{ domain: { validationToken: "fixture-nested-token" } }] };
-  const { call, requests } = await connectFixture(t, [
-    { body: { data: { name: "BÜCHER.example", ...hints } } },
-    { body: { data: { name: "different.example", ...hints } } },
-    { body: { data: [{ name: "BÜCHER.example" }] } },
-  ]);
-  const args = { domainName: "bücher.example." };
-  assert.deepEqual(resultData(await call("inboxeu_get_domain", args)), {
-    data: { name: "xn--bcher-kva.example", domainId: 12, status: 0, quota: 4 },
-  });
-  const mismatch = await call("inboxeu_get_domain", args);
-  assert.equal(mismatch.isError, true);
-  assert.match(mismatch.content[0].text, /did not confirm the requested domain/);
-  const malformed = await call("inboxeu_get_domain", args);
-  assert.equal(malformed.isError, true);
-  assert.match(malformed.content[0].text, /unexpected response/);
-  assert.deepEqual((await requests()).map(req => [req.method, req.url]),
-    Array.from({ length: 3 }, () => ["GET", apiRoot + "/domains/xn--bcher-kva.example"]));
-});
-
 test("directory reads use the selected domain, expose only safe mailbox fields and return the next offset", async t => {
   const { call, requests } = await connectFixture(t, [
     { body: { data: { data: [{ id: 7, user: "sales", status: "open", pop3_password: "hidden" }], count: 2, active_count: 2 } } },
@@ -456,9 +524,32 @@ test("a key with one domain and one mailbox can read its account without configu
   assert.equal(account.data.id, 45);
   assert.equal(account.data.user, "office");
   assert.deepEqual((await requests()).map(req => [req.method, req.url]), [
-    ["GET", apiRoot + "/domains/"], ["GET", apiRoot + "/domains/"],
+    ["GET", firstDomainPage], ["GET", firstDomainPage],
     ["GET", apiRoot + "/domains/sole.example/mail_users/?limit=2&offset=0"],
     ["GET", apiRoot + "/domains/sole.example/mail_users/45"],
+  ]);
+});
+
+test("a flat directory selects only a sole mailbox and rejects a conflicting ID on the detail read", async t => {
+  const domainName = "team.example";
+  const first = { id: 45, user: "office" };
+  const second = { id: 46, user: "sales" };
+  const { call, requests } = await connectFixture(t, [
+    { body: { data: [first] } }, { body: { data: first } },
+    { body: { data: [first, second] } }, { body: { data: second } },
+  ]);
+  const read = args => call("inboxeu_get_mailbox", { domainName, ...args });
+  assert.equal(resultData(await read()).data.email, "office@team.example");
+  const choice = await read();
+  assert.equal(choice.isError, true);
+  assert.match(choice.content[0].text, /Which mailbox/);
+  const conflict = await read({ userId: "45" });
+  assert.equal(conflict.isError, true);
+  assert.match(conflict.content[0].text, /did not confirm the requested mailbox/);
+  assert.doesNotMatch(JSON.stringify(conflict), /sales|46/);
+  const directory = apiRoot + "/domains/team.example/mail_users/";
+  assert.deepEqual((await requests()).map(req => req.url), [
+    directory + "?limit=2&offset=0", directory + "45", directory + "?limit=2&offset=0", directory + "45",
   ]);
 });
 
@@ -480,7 +571,7 @@ test("unconfigured ambiguous targets ask which discovered domain or mailbox to u
   assert.match(mailbox.content[0].text, /45/);
   assert.match(mailbox.content[0].text, /46/);
   assert.deepEqual((await requests()).map(req => req.url), [
-    apiRoot + "/domains/", apiRoot + "/domains/first.example/mail_users/?limit=2&offset=0",
+    firstDomainPage, apiRoot + "/domains/first.example/mail_users/?limit=2&offset=0",
   ]);
 });
 
@@ -493,7 +584,7 @@ test("directory access failures leave omitted read targets available for manual 
   assert.equal(mailbox.isError, true);
   assert.match(mailbox.content[0].text, /userId/);
   assert.deepEqual((await requests()).map(req => req.url), [
-    apiRoot + "/domains/", apiRoot + "/domains/example.org/mail_users/?limit=2&offset=0",
+    firstDomainPage, apiRoot + "/domains/example.org/mail_users/?limit=2&offset=0",
   ]);
 });
 
@@ -512,7 +603,7 @@ test("answering a mailbox prompt keeps the sole domain that supplied its choices
   });
   assert.equal(resultData(await call("inboxeu_get_mailbox")).data.user, "sales");
   assert.deepEqual((await requests()).map(req => req.url), [
-    apiRoot + "/domains/", apiRoot + "/domains/team.example/mail_users/?limit=2&offset=0",
+    firstDomainPage, apiRoot + "/domains/team.example/mail_users/?limit=2&offset=0",
     apiRoot + "/domains/team.example/mail_users/46",
   ]);
 });
@@ -671,7 +762,7 @@ test("full mode applies typed form and mailbox defaults and lets callers replace
   const mailboxBody = { forename: "Fixture", quota: 2 };
   const batch = [{ user: "first" }, { user: "second" }];
   const prefs = { itemsPerPage: 50 };
-  const { client, call, requests } = await connectFixture(t, [
+  const { client, call, requests, auditLog } = await connectFixture(t, [
     { status: 201, body: { data: [] } }, { body: { data: {} } }, { body: { data: { id: 42 } } },
     { body: { data: { id: 43 } } },
     { body: { data: [{ user: "first", success: true }, { user: "second", success: true }] } },
@@ -717,6 +808,13 @@ test("full mode applies typed form and mailbox defaults and lets callers replace
     { url: apiRoot + "/domains/path.example/mail_users/43", body: override.body },
     { url: apiRoot + "/domains/path.example/mail_users/multi", body: batch },
     { url: apiRoot + "/invite/", body: { ...invite, hostname: "path.example" } },
+  ]);
+  const journal = await readFile(auditLog, "utf8");
+  assert.doesNotMatch(journal, /fixture-only-password|new@example|invite@example|owner|fixture/);
+  const events = journal.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.filter(e => e.event === "attempt" &&
+    ["inboxeu_create_admin", "inboxeu_invite_admin"].includes(e.operation)).map(e => e.target), [
+    { domainName: "new.example" }, { domainName: "path.example" },
   ]);
 });
 
@@ -832,8 +930,13 @@ test("full launch dispatches mailbox details and deletion to Inbox.eu over HTTPS
     { body: { data: [] } }, { body: { data: true } },
   ], { accessMode: "read-only", cliMode: "full" });
   const mailbox = { domainName: "example.org", userId: "42" };
-  // The provider's MailUserDetails schema is an open object.
-  const body = { fixtureField: "value" };
+  const body = { contactEmail: "owner@example.org", newUser: false };
+  for (const invalid of [{}, { ...body, newUser: "false" }, { ...body, contactEmail: "a,b@example.org" }]) {
+    const response = await call("inboxeu_send_mailbox_details", { ...mailbox, body: invalid });
+    assert.equal(response.isError, true);
+    assert.doesNotMatch(response.content[0].text, /@example|\b\d{3}\b/);
+  }
+  assert.deepEqual(await requests(), []);
   assert.deepEqual(resultData(await call("inboxeu_send_mailbox_details", { ...mailbox, body })), { success: true });
   assert.deepEqual(resultData(await call("inboxeu_delete_mailbox", mailbox)), { success: true });
   assert.deepEqual((await requests()).map(({ url, method, body }) => ({ url, method, body })), [
@@ -895,7 +998,155 @@ test("partial results and an inconclusive token check have readable text and str
   });
   assert.equal(check.structuredContent.valid, null);
   assert.equal(check.content[0].text, "Inbox.eu did not report whether the token is valid.");
+  assert.equal(check.content[1]?.text, "Local audit reference: " + check.structuredContent.auditActionId);
   assert.doesNotMatch(JSON.stringify(check), /httpStatus|\b200\b|fixture-token/);
+});
+
+for (const kind of ["missing", "unknown", "failed"]) {
+  test(`partial mailbox batch with row state ${kind} returns a reference only when unresolved`, async t => {
+    const rows = [{ user: "fixture-one", success: true }];
+    if (kind === "unknown") rows.push({ user: "fixture-two" });
+    if (kind === "failed") rows.push({ user: "fixture-two", success: false });
+    const { call, requests, auditLog } = await connectFixture(t, [{ body: { data: rows } }], { accessMode: "full" });
+    const result = await call("inboxeu_create_mailboxes", {
+      domainName: "example.org", body: [{ user: "fixture-one" }, { user: "fixture-two" }],
+    });
+    const unresolved = kind !== "failed";
+    assert.notEqual(result.isError, true);
+    assert.equal(result.content[0].text, unresolved ? "1 created, 0 failed, 1 unconfirmed." : "1 created, 1 failed, 0 unconfirmed.");
+    assert.equal((await requests()).length, 1);
+    const raw = await readFile(auditLog, "utf8");
+    assert.doesNotMatch(raw, /fixture-one|fixture-two/);
+    const events = raw.trimEnd().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(events.map(e => [e.event, e.actionId, e.status]), [
+      ["attempt", events[0].actionId, undefined], ["outcome", events[0].actionId, "partial"],
+    ]);
+    if (unresolved) {
+      assert.equal(result.structuredContent.auditActionId, events[0].actionId);
+      assert.equal(result.content[1]?.text, "Local audit reference: " + events[0].actionId);
+    } else {
+      assert.equal(result.structuredContent.auditActionId, undefined);
+      assert.equal(result.content.length, 1);
+    }
+  });
+}
+
+test("contradictory mailbox creation replies are logged as unconfirmed without retrying", async t => {
+  const one = { user: "fixture-one" };
+  const two = { user: "fixture-two" };
+  const created = { id: 42, success: true };
+  const failed = { success: false, error: "private provider detail" };
+  const cases = [
+    { body: [one], reply: [created, failed], status: "unconfirmed" },
+    { body: [one], reply: { created: [created], failed: [failed] }, status: "unconfirmed" },
+    { body: [one, two], reply: [created, { userId: "42", success: true }], status: "unconfirmed" },
+    { body: [one], reply: [{ ...created, userId: "43" }], status: "unconfirmed" },
+    { body: [one, two], reply: [{ ...created, ...one }, { ...failed, user: "other" }], status: "unconfirmed" },
+    { body: [one, two], reply: { created: [], failed: [one, one] }, status: "unconfirmed" },
+    { body: [one, one], reply: [{ ...created, ...one }, { ...failed, ...one }], status: "partial", text: "1 created, 1 failed, 0 unconfirmed." },
+    { body: [one, two], reply: [created, failed], status: "partial", text: "1 created, 1 failed, 0 unconfirmed." },
+    { body: [one, two], reply: [created], status: "partial", text: "1 created, 0 failed, 1 unconfirmed." },
+    { body: [one, two], reply: [{ success: true }, { success: true }], status: "confirmed" },
+  ];
+  const { call, requests, auditLog } = await connectFixture(t,
+    cases.map(({ reply }) => ({ body: { data: reply } })), { accessMode: "full" });
+  const references = [];
+  for (const [index, { body, status, text }] of cases.entries()) {
+    const result = await call("inboxeu_create_mailboxes", { domainName: "example.org", body });
+    references.push(result.structuredContent?.auditActionId);
+    assert.equal(Boolean(result.isError), status === "unconfirmed");
+    if (status === "unconfirmed") {
+      assert.equal(result.content[0].text, "The change may have been applied. Check Inbox.eu before retrying.");
+      assert.deepEqual(Object.keys(result.structuredContent), ["auditActionId"]);
+    } else if (text) {
+      assert.equal(result.content[0].text, text);
+    } else {
+      assert.equal(resultData(result).summary.succeeded, 2);
+    }
+    const sent = await requests();
+    assert.equal(sent.length, index + 1);
+    assert.deepEqual([sent[index].method, sent[index].url, sent[index].body],
+      ["POST", apiRoot + "/domains/example.org/mail_users/multi", body]);
+  }
+  const raw = await readFile(auditLog, "utf8");
+  assert.doesNotMatch(raw, /private provider detail|fixture-one|fixture-two/);
+  const events = raw.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, cases.length * 2);
+  for (const [index, { status }] of cases.entries()) {
+    const [attempt, outcome] = events.slice(index * 2, index * 2 + 2);
+    assert.equal(attempt.event, "attempt");
+    assert.equal(outcome.event, "outcome");
+    assert.equal(outcome.actionId, attempt.actionId);
+    assert.equal(outcome.status, status);
+    if (status === "unconfirmed") assert.equal(references[index], attempt.actionId);
+  }
+});
+
+test("profile updates do not confirm explicit failures inside a successful HTTP response", async t => {
+  const cases = [
+    { data: { success: false }, expected: "unconfirmed" },
+    { data: { error: "fixture-private-error" }, expected: "unconfirmed" },
+    { data: { success: true, errorMessages: ["fixture-private-error"] }, expected: "unconfirmed" },
+    { data: {}, expected: "confirmed" },
+    { data: { token: "fixture-private-token" }, expected: "confirmed" },
+  ];
+  const { call, requests, auditLog } = await connectFixture(t,
+    cases.map(({ data }) => ({ status: 200, body: { data } })), { accessMode: "full" });
+  const body = { language: "lv" };
+  const references = [];
+  for (const [index, { expected }] of cases.entries()) {
+    const result = await call("inboxeu_update_profile", body);
+    references.push(result.structuredContent?.auditActionId);
+    if (expected === "unconfirmed") {
+      assert.equal(result.isError, true);
+      assert.equal(result.content[0].text, "Inbox.eu reported a failure. Check the result before retrying.");
+      assert.deepEqual(Object.keys(result.structuredContent), ["auditActionId"]);
+    } else {
+      assert.deepEqual(resultData(result), { success: true });
+    }
+    const sent = await requests();
+    assert.equal(sent.length, index + 1);
+    assert.deepEqual([sent[index].method, sent[index].url, sent[index].body],
+      ["PUT", apiRoot + "/me/", body]);
+  }
+  const raw = await readFile(auditLog, "utf8");
+  assert.doesNotMatch(raw, /fixture-private-error|fixture-private-token|stdio-test-key/);
+  const events = raw.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, cases.length * 2);
+  for (const [index, { expected }] of cases.entries()) {
+    const [attempt, outcome] = events.slice(index * 2, index * 2 + 2);
+    assert.equal(attempt.event, "attempt");
+    assert.equal(attempt.operation, "inboxeu_update_profile");
+    assert.deepEqual(attempt.target, { account: "current_administrator" });
+    assert.equal(outcome.event, "outcome");
+    assert.equal(outcome.actionId, attempt.actionId);
+    assert.equal(outcome.status, expected);
+    if (expected === "unconfirmed") assert.equal(references[index], attempt.actionId);
+  }
+});
+
+test("failed array acknowledgements return the same reference as the unconfirmed audit outcome", async t => {
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { body: { data: [false] } },
+    { body: { data: [{ isSuccessful: false, error: "private provider detail" }] } },
+  ], { accessMode: "full" });
+  const results = [
+    await call("inboxeu_remove_domain_admin", { domainName: "example.org", domainAdmin: "admin-a" }),
+    await call("inboxeu_disable_2fa"),
+  ];
+  assert.equal((await requests()).length, results.length);
+  const journal = await readFile(auditLog, "utf8");
+  assert.doesNotMatch(journal + JSON.stringify(results), /private provider detail/);
+  const events = journal.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, results.length * 2);
+  for (const [index, result] of results.entries()) {
+    const [attempt, outcome] = events.slice(index * 2, index * 2 + 2);
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, "Inbox.eu reported a failure. Check the result before retrying.");
+    assert.equal(result.structuredContent.auditActionId, attempt.actionId);
+    assert.equal(outcome.actionId, attempt.actionId);
+    assert.equal(outcome.status, "unconfirmed");
+  }
 });
 
 test("the action audit records targets and outcomes but no secrets, request bodies or read actions", async t => {
@@ -939,12 +1190,37 @@ test("the action audit records targets and outcomes but no secrets, request bodi
   }
 });
 
+test("uncertain writes return distinct references to their saved audit attempts", async t => {
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { dropResponse: true }, { dropResponse: true },
+  ], { accessMode: "full" });
+  const target = { domainName: "example.org", userId: "42" };
+  const ids = [];
+  for (let i = 0; i < 2; i++) {
+    const result = await call("inboxeu_delete_mailbox", target);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /Check Inbox\.eu before retrying/);
+    const id = result.structuredContent?.auditActionId;
+    assert.match(id ?? "", /^[0-9a-f-]{36}$/);
+    assert.equal(result.content[1]?.text, "Local audit reference: " + id);
+    ids.push(id);
+    assert.equal((await requests()).length, i + 1);
+  }
+  assert.notEqual(ids[0], ids[1]);
+  const events = (await readFile(auditLog, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.map(e => [e.event, e.actionId, e.status]), [
+    ["attempt", ids[0], undefined], ["outcome", ids[0], "unconfirmed"],
+    ["attempt", ids[1], undefined], ["outcome", ids[1], "unconfirmed"],
+  ]);
+});
+
 test("an unavailable audit directory prevents deletion before the HTTP request", async t => {
   const { call, requests, auditDirectory } = await connectFixture(t, [], { accessMode: "full" });
   await writeFile(auditDirectory, "not a directory");
   const result = await call("inboxeu_delete_mailbox", { domainName: "example.org", userId: "42" });
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /not sent.*audit log/);
+  assert.doesNotMatch(JSON.stringify(result), /auditActionId/);
   assert.deepEqual(await requests(), []);
 });
 
@@ -969,8 +1245,192 @@ for (const providerSuccess of [true, false]) {
       ["DELETE", apiRoot + "/domains/example.org/mail_users/42"],
     ]);
     const entry = JSON.parse(await readFile(auditLog + ".retained", "utf8"));
+    assert.equal(result.structuredContent?.auditActionId, entry.actionId);
+    assert.equal(result.content[1]?.text, "Local audit reference: " + entry.actionId);
     assert.equal(entry.event, "attempt");
     assert.equal(entry.operation, "inboxeu_delete_mailbox");
     assert.deepEqual(entry.target, target);
   });
 }
+
+test("batch creation checks explicit successful mailbox names without requiring response order or names", async t => {
+  const row = (id, user) => ({ id, user, success: true, password: "response-fixture-secret" });
+  const reply = data => ({ body: { data } });
+  const { call, requests, auditLog } = await connectFixture(t, [
+    reply([row(42, "dispatch"), row(43, "archive")]),
+    reply({ created: [{ user: row(42, "dispatch") }, { user: row(43, "dispatch") }], failed: [] }),
+    reply([row(43, "billing"), row(42, "DISPATCH")]),
+    reply({ created: [{ id: 42 }, { id: 43 }], failed: [] }),
+    reply({ created: [row(42, "dispatch")], failed: [] }),
+    reply([row(42, "dispatch"), row(43, "archive")]),
+  ], { accessMode: "full" });
+  const args = { domainName: "example.org", body: [{ user: "dispatch", password: "request-fixture-secret" }, { user: "billing" }] };
+  for (const attempt of [1, 2]) {
+    const result = await call("inboxeu_create_mailboxes", args);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /Check Inbox\.eu before retrying/);
+    assert.doesNotMatch(JSON.stringify(result), /fixture-secret/);
+    assert.equal((await requests()).length, attempt);
+  }
+  for (let i = 0; i < 2; i++) {
+    const result = await call("inboxeu_create_mailboxes", args);
+    assert.ok(!result.isError);
+    assert.equal(result.structuredContent.summary.succeeded, 2);
+  }
+  const short = await call("inboxeu_create_mailboxes", args);
+  assert.ok(!short.isError);
+  assert.equal(short.structuredContent.summary.succeeded, 1);
+  const unnamed = await call("inboxeu_create_mailboxes", { ...args, body: [args.body[0], {}] });
+  assert.ok(!unnamed.isError); // The API may determine a name when the request does not.
+  assert.equal(unnamed.structuredContent.summary.succeeded, 2);
+  const captured = await requests();
+  assert.equal(captured.length, 6);
+  assert.ok(captured.every(r => r.method === "POST" && r.url === apiRoot + "/domains/example.org/mail_users/multi"));
+  const journal = await readFile(auditLog, "utf8");
+  assert.doesNotMatch(journal, /fixture-secret|dispatch|billing|archive/);
+  const log = journal.trim().split("\n").map(line => JSON.parse(line));
+  for (let i = 0; i < log.length; i += 2) {
+    assert.equal(log[i].event, "attempt");
+    assert.equal(log[i + 1].event, "outcome");
+    assert.equal(log[i].actionId, log[i + 1].actionId);
+  }
+  assert.deepEqual(log.filter(x => x.event === "outcome").map(x => x.status),
+    ["unconfirmed", "unconfirmed", "confirmed", "confirmed", "partial", "confirmed"]);
+});
+
+test("mixed batch outcomes cannot both name the same distinctly requested mailbox", async t => {
+  const created = { user: "fixture-picking", success: true };
+  const collision = { user: "FIXTURE-PICKING", success: false };
+  const reply = data => ({ body: { data } });
+  const { call, requests, auditLog } = await connectFixture(t, [
+    reply([created, collision]),
+    reply({ created: [{ user: created }], failed: [{ user: collision }] }),
+    reply([created, { user: "fixture-shipping", success: false }]),
+    reply({ created: [created], failed: [{ message: "provider detail" }] }),
+    reply([created, collision]),
+    reply([created]),
+    reply([created, { user: "FIXTURE-PICKING" }]),
+  ], { accessMode: "full" });
+  const args = { domainName: "example.org", body: [{ user: "fixture-picking" }, { user: "fixture-shipping" }] };
+  for (const attempt of [1, 2]) {
+    const result = await call("inboxeu_create_mailboxes", args);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /Check Inbox\.eu before retrying/);
+    assert.doesNotMatch(JSON.stringify(result), /fixture-picking|fixture-shipping/i);
+    assert.equal((await requests()).length, attempt);
+  }
+  for (const body of [args.body, args.body, [args.body[0], args.body[0]]]) {
+    const result = await call("inboxeu_create_mailboxes", { ...args, body });
+    assert.ok(!result.isError);
+    assert.equal(result.content[0].text, "1 created, 1 failed, 0 unconfirmed.");
+  }
+  const short = await call("inboxeu_create_mailboxes", args);
+  assert.ok(!short.isError);
+  assert.equal(short.content[0].text, "1 created, 0 failed, 1 unconfirmed.");
+  const unknownCollision = await call("inboxeu_create_mailboxes", args);
+  assert.equal(unknownCollision.isError, true);
+  assert.match(unknownCollision.content[0].text, /Check Inbox\.eu before retrying/);
+  const captured = await requests();
+  assert.equal(captured.length, 7);
+  assert.ok(captured.every(r => r.method === "POST" && r.url === apiRoot + "/domains/example.org/mail_users/multi"));
+  const journal = await readFile(auditLog, "utf8");
+  assert.doesNotMatch(journal, /fixture-picking|fixture-shipping|provider detail/i);
+  const events = journal.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, 14);
+  for (let i = 0; i < events.length; i += 2) {
+    assert.equal(events[i].event, "attempt");
+    assert.equal(events[i + 1].event, "outcome");
+    assert.equal(events[i].actionId, events[i + 1].actionId);
+  }
+  assert.deepEqual(events.filter(e => e.event === "outcome").map(e => e.status),
+    ["unconfirmed", "unconfirmed", "partial", "partial", "partial", "partial", "unconfirmed"]);
+});
+
+test("rate-limited writes ask to verify before retrying without retrying or changing the audit outcome", async t => {
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { status: 429 }, { status: 429 }, { status: 429 }, { status: 503 }, { status: 409 },
+  ], { accessMode: "full" });
+  const mailbox = { domainName: "example.org", userId: "42" };
+  const read = await call("inboxeu_get_mailbox", mailbox);
+  assert.equal(read.isError, true);
+  assert.match(read.content[0].text, /Too many requests\. Try again later\./);
+  await assert.rejects(readFile(auditLog), { code: "ENOENT" });
+
+  const created = await call("inboxeu_create_mailboxes", {
+    domainName: mailbox.domainName, body: [{ user: "fixture-mail" }],
+  });
+  const deleted = await call("inboxeu_delete_mailbox", mailbox);
+  for (const result of [created, deleted]) {
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /Too many requests\. The change is unconfirmed\. Check Inbox\.eu before retrying\./);
+    assert.doesNotMatch(result.content[0].text, /Try again later/);
+  }
+
+  const unavailable = await call("inboxeu_delete_mailbox", mailbox);
+  assert.equal(unavailable.isError, true);
+  assert.match(unavailable.content[0].text, /server error.*Check Inbox\.eu before retrying\./);
+  const conflict = await call("inboxeu_delete_mailbox", mailbox);
+  assert.equal(conflict.isError, true);
+  assert.match(conflict.content[0].text, /conflicts with the current state/);
+  assert.doesNotMatch(conflict.content[0].text, /before retrying/);
+  assert.deepEqual((await requests()).map(req => req.method), ["GET", "POST", "DELETE", "DELETE", "DELETE"]);
+
+  const events = (await readFile(auditLog, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, 8);
+  assert.deepEqual(events.filter(event => event.event === "outcome").map(event => [event.status, event.httpStatus]), [
+    ["unconfirmed", 429], ["unconfirmed", 429], ["unconfirmed", 503], ["unconfirmed", 409],
+  ]);
+  assert.equal(new Set(events.map(event => event.actionId)).size, 4);
+  for (let i = 0; i < events.length; i += 2) {
+    assert.equal(events[i].event, "attempt");
+    assert.equal(events[i].actionId, events[i + 1].actionId);
+  }
+});
+
+test("read-only domain details verify the name and expose only operational metadata", async t => {
+  const hints = { domainId: 12, status: 0, quota: 4, validationToken: "fixture-validation-token",
+    company: { name: "fixture-company" }, createdBy: "fixture-creator",
+    domainValidations: [{ domain: { validationToken: "fixture-nested-token" } }] };
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { body: { data: { name: "BÜCHER.example", ...hints } } },
+    { body: { data: { name: "different.example", ...hints } } },
+    { body: { data: [{ name: "BÜCHER.example" }] } },
+    { body: { data: { name: "bücher.example", domainId: -1, status: "0", quota: {} } } },
+    { body: { data: { name: "https://bücher.example" } } },
+  ], { accessMode: "full", defaults: { INBOXEU_DOMAIN_NAME: "bücher.example" } });
+  const args = { domainName: "bücher.example." };
+  assert.deepEqual(resultData(await call("inboxeu_get_domain", args)), {
+    data: { name: "xn--bcher-kva.example", domainId: 12, status: 0, quota: 4 },
+  });
+  const mismatch = await call("inboxeu_get_domain", args);
+  assert.equal(mismatch.isError, true);
+  assert.match(mismatch.content[0].text, /did not confirm the requested domain/);
+  const malformed = await call("inboxeu_get_domain", args);
+  assert.equal(malformed.isError, true);
+  assert.match(malformed.content[0].text, /unexpected response/);
+  assert.deepEqual(resultData(await call("inboxeu_get_domain")), { data: { name: "xn--bcher-kva.example" } });
+  assert.equal((await call("inboxeu_get_domain", args)).isError, true);
+  await assert.rejects(readFile(auditLog), { code: "ENOENT" });
+  assert.deepEqual((await requests()).map(req => [req.method, req.url]),
+    Array.from({ length: 5 }, () => ["GET", apiRoot + "/domains/xn--bcher-kva.example"]));
+});
+
+test("domain details clarify multiple configured domains without dispatching prematurely", async t => {
+  const forms = [];
+  const { call, requests } = await connectFixture(t, [
+    { body: { data: { name: "second.example", quota: 4 } } },
+  ], {
+    defaults: { INBOXEU_DOMAINS: JSON.stringify({ "first.example": ["1"], "second.example": ["2"] }) },
+    onElicit: async form => {
+      forms.push(form);
+      assert.equal((await requests()).length, 0);
+      return { action: "accept", content: { domainName: "second.example" } };
+    },
+  });
+  assert.deepEqual(resultData(await call("inboxeu_get_domain")), { data: { name: "second.example", quota: 4 } });
+  assert.equal(forms.length, 1);
+  assertTargetForm(forms[0], "domainName");
+  assert.deepEqual((await requests()).map(req => [req.method, req.url]), [
+    ["GET", apiRoot + "/domains/second.example"],
+  ]);
+});

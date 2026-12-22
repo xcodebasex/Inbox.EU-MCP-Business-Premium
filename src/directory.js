@@ -9,19 +9,21 @@ const inconsistentPage = "The mailbox list changed or contains duplicate entries
 
 export async function listDomains(request, signal) {
   const params = domainList.build({});
-  if (signal?.aborted) throw new InboxEuError("The request was cancelled.");
-  const response = await request({ ...params, method: domainList.method, signal });
-  const records = response?.data?.data;
   const invalid = "Inbox.eu returned an invalid domain list.";
-  if (!Array.isArray(records)) throw new InboxEuError(invalid);
-  let domains;
-  try {
-    domains = records.map(record => dnsName(record?.name));
-  } catch {
-    throw new InboxEuError(invalid);
+  const domains = new Set();
+  for (;;) {
+    if (signal?.aborted) throw new InboxEuError("The request was cancelled.");
+    const query = { limit: pageSize, offset: domains.size };
+    const response = await request({ ...params, query, method: domainList.method, signal });
+    const records = response?.data?.data;
+    if (!Array.isArray(records) || records.length > pageSize) throw new InboxEuError(invalid);
+    for (const record of records) {
+      const domain = dnsName(record?.name, invalid);
+      if (domains.has(domain)) throw new InboxEuError(invalid);
+      domains.add(domain);
+    }
+    if (records.length < pageSize) return { domains: [...domains] };
   }
-  if (new Set(domains).size !== domains.length) throw new InboxEuError(invalid);
-  return { domains };
 }
 
 function directoryEntry(record, domain) {
@@ -70,17 +72,25 @@ export async function listMailboxPage(request, { domainName, limit = pageSize, o
     }
     throw error;
   }
+  // The documented array can omit the total. The paged Business API also
+  // returns a nested object with a mandatory count and a data array.
   const page = response?.data?.data;
-  const total = page?.count;
-  if (!Array.isArray(page?.data) || !Number.isSafeInteger(total) || total < 0 ||
-      page.data.length > limit || page.data.length > Math.max(0, total - offset)) {
+  const flat = Array.isArray(page);
+  const records = flat ? page : page?.data;
+  const total = flat ? response.data.count ?? null : page?.count;
+  if (!Array.isArray(records) || records.length > limit) throw new InboxEuError(invalidPage);
+  if (total !== null && (!Number.isSafeInteger(total) || total < 0 ||
+      records.length > Math.max(0, total - offset))) {
     throw new InboxEuError(invalidPage);
   }
-  if (!page.data.length && offset < total) throw new InboxEuError(inconsistentPage);
-  const data = page.data.map(record => directoryEntry(record, domain));
+  if (!flat && total === null) throw new InboxEuError(invalidPage);
+  if (!records.length && total !== null && offset < total) throw new InboxEuError(inconsistentPage);
+  const data = records.map(record => directoryEntry(record, domain));
   trackUnique(data, new Set(), new Set());
   const end = offset + data.length;
-  return { data, total, offset, nextOffset: end < total ? end : null };
+  if (!Number.isSafeInteger(end)) throw new InboxEuError(invalidPage);
+  const hasMore = total === null ? data.length === limit : end < total;
+  return { data, total, offset, nextOffset: hasMore ? end : null };
 }
 
 export async function findMailboxId(request, mailboxEmail, signal) {

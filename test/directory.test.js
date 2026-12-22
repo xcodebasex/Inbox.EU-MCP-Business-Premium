@@ -12,7 +12,7 @@ function response(rows, count) {
 test("domain discovery returns only canonical names for accessible domain records", async () => {
   const signal = new AbortController().signal;
   const call = records => listDomains(async args => {
-    assert.deepEqual(args, { method: "GET", path: "/api/v1/domains/", signal });
+    assert.deepEqual(args, { method: "GET", path: "/api/v1/domains/", query: { limit: 100, offset: 0 }, signal });
     return { status: 200, data: { data: records } };
   }, signal);
   assert.deepEqual(await call([
@@ -24,6 +24,35 @@ test("domain discovery returns only canonical names for accessible domain record
     await assert.rejects(call(invalid), /invalid domain list/);
   }
   await assert.rejects(listDomains(() => assert.fail("No request expected"), AbortSignal.abort()), /cancelled/);
+});
+
+test("domain discovery continues after a full page and rejects a repeated page", async () => {
+  const first = Array.from({ length: 100 }, (_, i) => ({ name: `team${i}.example` }));
+  const offsets = [];
+  const { domains } = await listDomains(async ({ query }) => {
+    offsets.push(query.offset);
+    return { data: { data: query.offset === 0 ? first : [{ name: "extra.example" }] } };
+  });
+  assert.deepEqual(offsets, [0, 100]);
+  assert.equal(domains.length, 101);
+  assert.equal(domains.at(-1), "extra.example");
+  await assert.rejects(listDomains(async () => ({ data: { data: first } })), /invalid domain list/);
+});
+
+test("flat mailbox arrays without a count continue until a short or empty page", async () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, user: "team" + i, password: "private" }));
+  const request = async ({ query }) => ({ data: { data: rows.slice(query.offset, query.offset + query.limit) } });
+  const page = await listMailboxPage(request, { domainName });
+  assert.equal(page.total, null);
+  assert.equal(page.nextOffset, 100);
+  assert.deepEqual(page.data[0], { userId: "1", email: "team0@example.org" });
+  assert.equal(await findMailboxId(request, "team99@example.org"), "100");
+  assert.equal(await findMailboxId(request, "absent@example.org"), undefined);
+  rows.push({ id: 101, user: "extra" });
+  assert.equal(await findMailboxId(request, "extra@example.org"), "101");
+  const counted = await listMailboxPage(async () => ({ data: { data: [rows[0]], count: 3 } }), { domainName });
+  assert.equal(counted.total, 3);
+  assert.equal(counted.nextOffset, 1);
 });
 
 test("a page uses the domain collection and exposes only verified mailbox fields", async () => {
@@ -62,7 +91,7 @@ test("lookup follows returned row counts, preserves case, and distinguishes a co
 
 test("invalid records and ambiguous mailbox pages never produce an apparent absence", async () => {
   for (const page of [
-    { data: { data: [] } }, response([], 1), response([], "0"), response([{ id: 1, user: "info" }], 0),
+    response([], undefined), response([], null), response([], 1), response([], "0"), response([{ id: 1, user: "info" }], 0),
     ...[null, { id: 1, forename: "Info" }, { id: 0, user: "info" }, { id: "x/y", user: "info" },
       { id: "info@example.org", user: "info" }, { id: 1, user: "info@example.net" },
       { id: 1, user: "info", email: "sales@example.org" }, { id: 1, user: "info", domainName: "example.net" },

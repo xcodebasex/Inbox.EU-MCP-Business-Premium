@@ -2267,8 +2267,8 @@
                             }
                         }
                     },
-                    "422": {
-                        "description": "If email doesn't exist (email available)",
+                    "404": {
+                        "description": "Form validation error",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2288,8 +2288,8 @@
                             }
                         }
                     },
-                    "404": {
-                        "description": "Form validation error",
+                    "422": {
+                        "description": "If email doesn't exist (email available)",
                         "content": {
                             "application/json": {
                                 "schema": {

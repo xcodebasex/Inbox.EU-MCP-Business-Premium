@@ -5,7 +5,6 @@ import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { operations } from "../src/operations.js";
 
 const spec = JSON.parse(readFileSync(new URL("../inboxeu-openapi.json", import.meta.url), "utf8"));
-const legacySpec = JSON.parse(readFileSync(new URL("./inboxeu-legacy-contract.json", import.meta.url), "utf8"));
 const byName = new Map(operations.map(op => [op.name, op]));
 
 function sorted(values) {
@@ -16,53 +15,61 @@ function validate(op, input) {
   return fromJsonSchema(op.inputSchema)["~standard"].validate(input);
 }
 
-function resolveSchema(schema, contract) {
-  return schema.$ref ? contract.components.schemas[schema.$ref.split("/").at(-1)] : schema;
+function resolveSchema(schema) {
+  return schema.$ref ? spec.components.schemas[schema.$ref.split("/").at(-1)] : schema;
 }
 
-function compareForm(actual, reference, contract) {
-  const declared = resolveSchema(reference, contract);
-  assert.equal(actual.type, declared.type);
-  if (declared.enum) assert.deepEqual(actual.enum, declared.enum);
-  if (declared.items) compareForm(actual.items, declared.items, contract);
+function compareForm(actual, reference) {
+  const declared = resolveSchema(reference);
+  assert.deepEqual(actual.type, declared.nullable ? [declared.type, "null"] : declared.type);
+  if (declared.enum) assert.deepEqual(actual.enum, declared.nullable ? [...declared.enum, null] : declared.enum);
+  if (declared.items) compareForm(actual.items, declared.items);
   if (!declared.properties) {
     if (declared.type === "object") assert.equal(actual.additionalProperties, true);
     return;
   }
-  assert.equal(actual.additionalProperties, false);
+  assert.equal(actual.additionalProperties, declared === spec.components.schemas.ApiMailUser);
   assert.deepEqual(sorted(actual.required), sorted(declared.required ?? []));
   assert.deepEqual(sorted(Object.keys(actual.properties)), sorted(Object.keys(declared.properties)));
   for (const [key, child] of Object.entries(actual.properties)) {
-    compareForm(child, declared.properties[key], contract);
+    compareForm(child, declared.properties[key]);
   }
 }
 
-test("the supported Inbox.eu catalog matches the published methods, parameters and JSON bodies it uses", () => {
-  assert.equal(byName.size, operations.length);
-  assert.equal(new Set(operations.map(op => op.method + " " + op.path)).size, operations.length);
-  // Only expose explicitly supported optional query parameters, not every provider option.
-  const optionalDirectoryQueries = new Map([
-    ["inboxeu_list_domains", []],
-    ["inboxeu_list_mailboxes", ["limit", "offset"]],
+test("supported operations match the current OpenAPI paths, required parameters and request bodies", () => {
+  // Keep the scope explicit when Inbox.eu changes its published API.
+  const outsideCatalog = new Set([
+    "post_v1_domain_create", "delete_v1_domain_delete",
+    "get_v1_domain_validation_list", "get_v1_domain_validation_validate",
+    "post_v1_mail_users_create", "get_v1_domain_name_admin_list",
+    "get_v1_domain_list_lookup", "get_v1_domain_get_ns_status", "get_v1_domain_get_mx_status",
+    "get_v1_domain_get_spf_status", "get_v1_domain_get_ownership_txt_status",
+    "get_v1_domain_get_mail_cname_status", "get_v1_domain_get_dmarc_status",
+    "get_v1_domain_get_dkim_status", "get_v1_domain_get_srv_status",
   ]);
-  for (const op of operations) {
-    // Preserve the existing request contracts for removed routes and write forms
-    // whose provider descriptions changed. A snapshot refresh must not change writes.
-    const method = op.method.toLowerCase();
-    const contract = legacySpec.paths[op.path]?.[method] ? legacySpec : spec;
-    const endpoint = contract.paths[op.path]?.[method];
-    assert.ok(endpoint?.summary, op.name + " must have an upstream contract");
-    const directoryQueries = optionalDirectoryQueries.get(op.name);
-    const params = (endpoint.parameters ?? []).filter(p => !directoryQueries || p.in !== "query" ||
-      p.required || directoryQueries.includes(p.name));
+  const documented = Object.entries(spec.paths).flatMap(([path, methods]) =>
+    Object.entries(methods).filter(([, endpoint]) => !outsideCatalog.has(endpoint.operationId))
+      .map(([method]) => method.toUpperCase() + " " + path));
+  assert.equal(byName.size, operations.length);
+  const legacy = new Set(["inboxeu_check_domain", "inboxeu_create_impersonation_token", "inboxeu_validate_impersonation_token"]);
+  const published = operations.filter(op => !legacy.has(op.name));
+  assert.deepEqual(sorted(published.map(op => op.method + " " + op.path)), sorted(documented));
+  for (const op of published) {
+    const endpoint = spec.paths[op.path][op.method.toLowerCase()];
+    const params = (endpoint.parameters ?? []).filter(p => {
+      // Discovery scans the whole directory and controls pagination internally.
+      if (op.name === "inboxeu_list_domains") return p.required;
+      if (op.name === "inboxeu_list_mailboxes") return p.required || ["limit", "offset"].includes(p.name);
+      return true;
+    });
     const body = endpoint.requestBody?.content["application/json"].schema;
     const schema = op.inputSchema;
     assert.equal(schema.type, "object");
     assert.equal(schema.additionalProperties, false);
-    if (body && resolveSchema(body, contract).properties) {
+    if (body && !schema.properties.body) {
       // The named administrator forms are the entire tool input.
       assert.equal(params.length, 0);
-      compareForm(schema, body, contract);
+      compareForm(schema, body);
     } else {
       const keys = params.map(p => p.name);
       if (op.name === "inboxeu_get_mailbox") keys.push("mailboxEmail");
@@ -70,7 +77,7 @@ test("the supported Inbox.eu catalog matches the published methods, parameters a
       if (body) {
         keys.push("body");
         if (endpoint.requestBody.required) required.push("body");
-        compareForm(schema.properties.body, body, contract);
+        compareForm(schema.properties.body, body);
       }
       assert.deepEqual(sorted(Object.keys(schema.properties)), sorted(keys), op.name);
       assert.deepEqual(sorted(schema.required), sorted(required), op.name);
@@ -88,6 +95,7 @@ test("wire requests retain documented paths, encoded IDs, queries and JSON bodie
   const mailbox = { domainName: "example.org", userId: "abc+1" };
   const mailboxPath = "/api/v1/domains/example.org/mail_users/abc%2B1";
   const body = { providerField: { nested: ["value"] } };
+  const details = { contactEmail: email, newUser: false, password: "fixture" };
   const cases = [
     ["inboxeu_check_auth", {}, { path: "/api/v1/security/check" }],
     ["inboxeu_get_profile", {}, { path: "/api/v1/me/" }],
@@ -98,7 +106,7 @@ test("wire requests retain documented paths, encoded IDs, queries and JSON bodie
     ["inboxeu_get_mailbox", { domainName: "EXAMPLE.org", userId: "12?name#x", mailboxEmail: "sales@example.org" },
       { path: "/api/v1/domains/example.org/mail_users/12%3Fname%23x" }],
     ["inboxeu_list_domains", {}, { path: "/api/v1/domains/" }],
-    ["inboxeu_get_domain", { domainName: "BÜCHER.example" }, { path: "/api/v1/domains/xn--bcher-kva.example" }],
+    ["inboxeu_get_domain", { domainName: "BÜCHER.example." }, { path: "/api/v1/domains/xn--bcher-kva.example" }],
     ["inboxeu_list_mailboxes", { domainName: "EXAMPLE.org", limit: 100, offset: 10 },
       { path: "/api/v1/domains/example.org/mail_users/", query: { limit: 100, offset: 10 } }],
     ["inboxeu_list_invoices", { domainName: "example.org", ...query },
@@ -123,7 +131,8 @@ test("wire requests retain documented paths, encoded IDs, queries and JSON bodie
     ["inboxeu_create_impersonation_token", { ...mailbox, body }, { path: mailboxPath + "/impersonation/impersonate", body }],
     ["inboxeu_validate_impersonation_token", { ...mailbox, body: {}, impersonationToken: "fake+/=" },
       { path: mailboxPath + "/impersonation/validate", body: {}, query: { impersonationToken: "fake+/=" } }],
-    ["inboxeu_send_mailbox_details", { ...mailbox, body }, { path: mailboxPath + "/details", body }],
+    ["inboxeu_send_mailbox_details", { ...mailbox, body: details },
+      { path: mailboxPath + "/details", body: { ...details, contactEmail: normalizedEmail } }],
     ["inboxeu_update_mailbox_filters", mailbox, { path: mailboxPath + "/filters" }],
     ["inboxeu_remove_domain_admin", { domainName: "example.org", domainAdmin: admin },
       { path: "/api/v1/domains/example.org/domain_admins/Admin%2B1%40example.org" }],
@@ -152,6 +161,7 @@ test("tool schemas reject unknown fields, incorrect paging types and malformed r
     ["inboxeu_create_admin", { email: "a@example.org", language: "en", password: false }],
     ["inboxeu_create_admin", { email: "a@example.org", language: "en", isEmailVerified: "true" }],
     ["inboxeu_create_admin", { email: "a@example.org", language: "en", domainName: { mailboxUsers: [] } }],
+    ["inboxeu_create_admin", { email: "a@example.org", language: "en", domainName: { mailboxUsernames: ["one"] } }],
     ["inboxeu_create_admin", { language: "en" }],
     ["inboxeu_update_profile", {}],
     ["inboxeu_update_profile", { prefs: {} }],
@@ -162,6 +172,10 @@ test("tool schemas reject unknown fields, incorrect paging types and malformed r
     ["inboxeu_invite_admin", { email: "a@example.org", hostname: "example.org" }],
     ["inboxeu_create_mailboxes", { domainName: "example.org", body: {} }],
     ["inboxeu_create_mailboxes", { domainName: "example.org", body: [null] }],
+    ["inboxeu_create_mailboxes", { domainName: "example.org", body: [{ status: "invalid" }] }],
+    ["inboxeu_update_mailbox", { domainName: "example.org", userId: "1", body: { forename: 1 } }],
+    ["inboxeu_send_mailbox_details", { domainName: "example.org", userId: "1", body: { newUser: true } }],
+    ["inboxeu_send_mailbox_details", { domainName: "example.org", userId: "1", body: { contactEmail: "a@example.org" } }],
     ["inboxeu_create_impersonation_token", { domainName: "example.org", userId: "id" }],
     ["inboxeu_validate_impersonation_token", { domainName: "example.org", userId: "id", body: {} }],
     ["inboxeu_update_mailbox_filters", { domainName: "example.org", userId: "id", body: {} }],
@@ -169,6 +183,16 @@ test("tool schemas reject unknown fields, incorrect paging types and malformed r
   for (const [name, args] of cases) {
     assert.ok((await validate(byName.get(name), args)).issues, name);
   }
+});
+
+test("mailbox fields accept null and invitations can omit the optional email", async () => {
+  const mailbox = byName.get("inboxeu_update_mailbox");
+  const body = { user: null, status: null, password: null, forename: null, surname: null };
+  assert.equal((await validate(mailbox, { domainName: "example.org", userId: "1", body })).issues, undefined);
+  const invite = byName.get("inboxeu_invite_admin");
+  const args = { user: "fixture", hostname: "example.org" };
+  assert.equal((await validate(invite, args)).issues, undefined);
+  assert.deepEqual(invite.build(args).body, args);
 });
 
 test("numeric DNS labels retain their identity through IDNA conversion", () => {

@@ -111,7 +111,10 @@ function statusMessage(status, method, path) {
       return 'The requested item could not be found or accessed.';
     case 408: return 'Inbox.eu did not respond in time.';
     case 409: return 'The request conflicts with the current state of this item.';
-    case 429: return 'Too many requests. Try again later.';
+    case 429:
+      return method === 'GET'
+        ? 'Too many requests. Try again later.'
+        : 'Too many requests. The change is unconfirmed. Check Inbox.eu before retrying.';
     default:
       if (status >= 500) return 'Inbox.eu encountered a server error.';
       if (status >= 300 && status < 400) return 'Inbox.eu requested a redirect. The request was stopped.';
@@ -159,7 +162,7 @@ export function createClient({ apiKey, fetchImpl = fetch, timeoutMs = 15000 }) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2147483647) {
     throw apiError('Invalid request timeout.');
   }
-  return async function request({ method = 'GET', path, query, body, signal }) {
+  return async function request({ method = 'GET', path, query, body, signal, onDispatch }) {
     const url = requestUrl(path, query);
     const mutation = method !== 'GET';
     const deadline = AbortSignal.timeout(timeoutMs);
@@ -172,6 +175,7 @@ export function createClient({ apiKey, fetchImpl = fetch, timeoutMs = 15000 }) {
       payload = JSON.stringify(body);
     }
     let response;
+    onDispatch?.();
     try {
       response = await fetchImpl(url, { method, headers, body: payload, signal: active, redirect: 'manual' });
     } catch {
