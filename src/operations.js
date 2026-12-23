@@ -28,16 +28,28 @@ const email = {
 };
 const pageNumber = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 const password = { type: "string", format: "password", writeOnly: true };
-const mailboxBody = {
+const nullableString = { type: ["string", "null"] };
+const mailboxBody = object({
+  user: nullableString,
+  password: { ...nullableString, format: "password", writeOnly: true },
+  forename: nullableString,
+  surname: nullableString,
+  status: { ...nullableString, enum: ["open", "trial", "closed", null] },
+}, [], {
+  // Existing integrations also send provider-specific fields such as quota.
+  additionalProperties: true,
+  description: "Inbox.eu ApiMailUser object.",
+});
+const legacyTokenBody = {
   type: "object",
   additionalProperties: true,
-  description: "Inbox.eu ApiMailUser object. The published schema does not enumerate its fields.",
+  description: "Mailbox object for the legacy impersonation endpoint.",
 };
-const mailDetails = {
-  type: "object",
-  additionalProperties: true,
-  description: "Inbox.eu MailUserDetails object. The published schema does not enumerate its fields.",
-};
+const mailDetails = object({
+  contactEmail: { ...email, description: "Recipient of the mailbox details." },
+  newUser: { type: "boolean", enum: [true, false] },
+  password,
+}, ["contactEmail", "newUser"]);
 const language = {
   type: "string",
   enum: ["en", "lv", "ru", "bd", "pk", "id", "es", "lt", "ee", "fr", "de", "ar"],
@@ -50,7 +62,7 @@ const prefs = object({
 const domainForm = object({
   name: hostname,
   mailboxUsernames: { type: "array", items: nonemptyText },
-}, [], { minProperties: 1 });
+}, ["name"]);
 
 export function dnsName(value, errorMessage = "Enter a valid domain name.") {
   // Check the source before URL's IDNA conversion, which also accepts URL delimiters.
@@ -123,7 +135,11 @@ function route(name, description, method, path, segments = {},
       }
       const request = { path: resolved };
       if (Object.keys(query).length) request.query = query;
-      if (body) request.body = args.body;
+      if (body === mailDetails) {
+        request.body = { ...args.body, contactEmail: emailAddress(args.body.contactEmail) };
+      } else if (body) {
+        request.body = args.body;
+      }
       return request;
     },
   };
@@ -160,7 +176,6 @@ export const operations = [
     "GET", "/api/v1/domain_admins/{domainAdmin}", { domainAdmin: identifier }),
   route("inboxeu_get_domain_admin", "Get an administrator associated with a particular domain.",
     "GET", adminPath, adminParams),
-  // Inbox.eu serves these collection routes in addition to the published OpenAPI operations.
   route("inboxeu_list_domains", "List the domain names visible to the configured Inbox.eu API key.",
     "GET", "/api/v1/domains/"),
   route("inboxeu_list_mailboxes", "Get a page of mailbox addresses, internal user IDs and statuses for one domain. Use nextOffset to continue.",
@@ -178,7 +193,7 @@ export const operations = [
       unexpired: nonemptyText, order_column: nonemptyText, order_direction: nonemptyText,
       limit: pageNumber, offset: pageNumber,
     } }),
-  route("inboxeu_check_domain", "Check domain name availability in Inbox.eu. This checks the domain only. To check a particular mailbox, use inboxeu_get_mailbox.",
+  route("inboxeu_check_domain", "Check domain availability using a legacy Inbox.eu endpoint. For a mailbox, use inboxeu_get_mailbox.",
     "GET", "/api/v1/domain_find/{hostName}", { hostName: hostname }),
   route("inboxeu_check_admin_email", "Check whether an email address is available for administrator registration. To check a mailbox account, use inboxeu_get_mailbox.",
     "GET", "/api/v1/emails/admin", {}, { query: { email }, requiredQuery: ["email"] }),
@@ -202,9 +217,9 @@ export const operations = [
       tos: { type: "boolean", enum: [true], description: "Mark the terms of service as accepted." },
     }, [], { minProperties: 1 })),
   form("inboxeu_invite_admin", "Send an invitation to an administrator to manage the specified domain.",
-    "POST", "/api/v1/invite/", object({ email, user: nonemptyText, hostname }, ["email", "user", "hostname"]),
+    "POST", "/api/v1/invite/", object({ email, user: nonemptyText, hostname }, ["user", "hostname"]),
     body => {
-      body.email = emailAddress(body.email);
+      if (body.email !== undefined) body.email = emailAddress(body.email);
       body.hostname = dnsName(body.hostname);
     }),
   route("inboxeu_delete_profile", "Delete the current Inbox.eu administrator account.",
@@ -215,16 +230,16 @@ export const operations = [
     "DELETE", "/api/v1/me/two_factor/"),
   route("inboxeu_update_mailbox", "Update a domain mailbox account with the supplied ApiMailUser object.",
     "PUT", mailboxPath, mailboxParams, { body: mailboxBody }),
-  route("inboxeu_delete_mailbox", "Delete the named mailbox user from the specified domain.",
+  route("inboxeu_delete_mailbox", "Delete a mailbox. Supply the verified domainName and internal userId; configured defaults are not used.",
     "DELETE", mailboxPath, mailboxParams),
   route("inboxeu_create_mailboxes", "Create multiple mailbox accounts on a domain using an array of ApiMailUser objects.",
     "POST", "/api/v1/domains/{domainName}/mail_users/multi", { domainName: hostname },
     { body: { type: "array", items: mailboxBody } }),
-  route("inboxeu_create_impersonation_token", "Create an Inbox.eu impersonation token for signing in to the specified mailbox.",
-    "POST", mailboxPath + "/impersonation/impersonate", mailboxParams, { body: mailboxBody }),
-  route("inboxeu_validate_impersonation_token", "Check the supplied impersonation token for the specified mailbox.",
+  route("inboxeu_create_impersonation_token", "Create a mailbox sign-in token using the legacy Inbox.eu impersonation endpoint.",
+    "POST", mailboxPath + "/impersonation/impersonate", mailboxParams, { body: legacyTokenBody }),
+  route("inboxeu_validate_impersonation_token", "Check a mailbox sign-in token using the legacy Inbox.eu impersonation endpoint.",
     "POST", mailboxPath + "/impersonation/validate", mailboxParams,
-    { body: mailboxBody, query: { impersonationToken: { ...nonemptyText, writeOnly: true } }, requiredQuery: ["impersonationToken"] }),
+    { body: legacyTokenBody, query: { impersonationToken: { ...nonemptyText, writeOnly: true } }, requiredQuery: ["impersonationToken"] }),
   route("inboxeu_send_mailbox_details", "Send the account details of a created or updated mailbox to another email address.",
     "POST", mailboxPath + "/details", mailboxParams, { body: mailDetails }),
   route("inboxeu_update_mailbox_filters", "Call the Inbox.eu mailbox filter update. The published operation specifies only the domain and mailbox identifiers.",

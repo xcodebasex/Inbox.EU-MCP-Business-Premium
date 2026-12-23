@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { parseEnv } from "node:util";
 import { argumentEnvName, loadConfig } from "../src/config.js";
 import { operations } from "../src/operations.js";
+import { toolArguments } from "../src/targets.js";
 
 async function makeEnvFile(t) {
   const dir = await mkdtemp(path.join(tmpdir(), "inboxeu-config-"));
@@ -175,6 +176,25 @@ test("domain mappings preserve per-domain mailbox IDs and validate a selected de
   }
 });
 
+test("a stored sign-in token requires a matching default domain and mailbox even without a domain list", () => {
+  const { inputSchema } = operations.find(op => op.name === "inboxeu_validate_impersonation_token");
+  const target = { domainName: "one.example", userId: "001" };
+  const withToken = defaults => toolArguments(inputSchema, { ...defaults, impersonationToken: "stored" }, new Map());
+  for (const defaults of [{}, { domainName: target.domainName }, { userId: target.userId }]) {
+    const { optional, resolve } = withToken(defaults);
+    assert.equal(optional.has("impersonationToken"), false);
+    assert.throws(() => resolve(target), /Supply the token/);
+    assert.equal(resolve({ ...target, impersonationToken: "explicit" }).values.impersonationToken, "explicit");
+  }
+  const { optional, resolve } = withToken(target);
+  assert.equal(optional.has("impersonationToken"), true);
+  assert.equal(resolve({}).values.impersonationToken, "stored");
+  for (const other of [{ ...target, userId: "002" }, { ...target, domainName: "two.example" }]) {
+    assert.throws(() => resolve(other), /Supply the token/);
+    assert.equal(resolve({ ...other, impersonationToken: "explicit" }).values.impersonationToken, "explicit");
+  }
+});
+
 test("malformed domain settings report the variable without exposing its contents", async t => {
   const file = await makeEnvFile(t);
   const argv = ["--env-file", file];
@@ -182,7 +202,7 @@ test("malformed domain settings report the variable without exposing its content
     "private-invalid", "1", "false", "null", '"private.example"', '[null]', '[{}]',
     '["bad/name"]', '["Bücher.example.", "xn--bcher-kva.example"]',
     '{"ONE.example":[],"one.example.":[]}', '{"one.example":"001"}', '{"one.example":null}',
-    '{"one.example":[1]}', '{"one.example":["abc/123"]}', '{"one.example":[""]}',
+    '{"one.example":[1]}', '{"one.example":["abc/123"]}', '{"one.example":[""]}', '{"one.example":["ops@one.example"]}',
     '{"one.example":["001","001"]}', '{"one.example":{"ops":"x","support":"x"}}',
     '{"one.example":{"a@b":"1"}}', '{"one.example":{"ops":"ops@one.example"}}',
   ];
@@ -194,4 +214,6 @@ test("malformed domain settings report the variable without exposing its content
   }
   await writeFile(file, "INBOXEU_DOMAIN_NAME=private/invalid\n");
   assert.throws(() => loadConfig(argv), { message: "Invalid INBOXEU_DOMAIN_NAME. Enter a valid domain name." });
+  await writeFile(file, "INBOXEU_USER_ID=ops@one.example\n");
+  assert.throws(() => loadConfig(argv), { message: "Invalid INBOXEU_USER_ID. Enter an internal mailbox ID." });
 });

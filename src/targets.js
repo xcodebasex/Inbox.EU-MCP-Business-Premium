@@ -6,19 +6,20 @@ function soleMailbox(domains, domain) {
 }
 
 // Select defaults per call so that switching a domain cannot reuse another mailbox's ID or token.
-export function toolArguments(schema, defaults, domains, mailboxAddresses = new Map()) {
+export function toolArguments(
+  schema, defaults, domains, mailboxAddresses = new Map(), { explicitMailboxTarget = false } = {},
+) {
   const fields = schema.properties;
   const domainField = ["domainName", "hostName", "hostname"].find(field => fields[field]?.type === "string");
   const primaryDomain = domainField && defaults[domainField];
   const primaryMailbox = defaults.userId ?? soleMailbox(domains, primaryDomain);
+  const hasDefaultMailbox = Boolean(primaryDomain && primaryMailbox);
   const optional = new Set(Object.keys(defaults));
   // These inputs can be supplied interactively after tool discovery.
   if (domainField) optional.add(domainField);
   if (fields.userId) optional.add("userId");
-  if (domainField && domains.size) {
-    if (!primaryDomain) optional.delete("domainAdmin");
-    if (!primaryDomain || !primaryMailbox) optional.delete("impersonationToken");
-  }
+  if (domainField && domains.size && !primaryDomain) optional.delete("domainAdmin");
+  if (!hasDefaultMailbox) optional.delete("impersonationToken");
 
   function resolve(input, answers = {}) {
     const supplied = { ...answers, ...input };
@@ -64,8 +65,9 @@ export function toolArguments(schema, defaults, domains, mailboxAddresses = new 
     const domain = dnsName(selected);
     const usePrimary = primaryDomain === undefined ? domains.size === 0 : primaryDomain === domain;
     if (fields.userId && !Object.hasOwn(args, "userId")) {
+      // For mailbox deletion only, configured IDs can be offered but never selected.
       const userId = usePrimary ? primaryMailbox : soleMailbox(domains, domain);
-      if (userId === undefined) {
+      if (explicitMailboxTarget || userId === undefined) {
         return { missing: {
           field: "userId",
           domainName: domain,
@@ -78,11 +80,9 @@ export function toolArguments(schema, defaults, domains, mailboxAddresses = new 
     if (fields.domainAdmin && !usePrimary && !Object.hasOwn(args, "domainAdmin")) {
       throw new InputError("Specify the administrator ID for the selected domain.");
     }
-    if (defaults.impersonationToken && !Object.hasOwn(args, "impersonationToken")) {
-      const switchedMailbox = primaryMailbox !== undefined && values.userId !== primaryMailbox;
-      if (!usePrimary || switchedMailbox || (domains.size && !primaryMailbox)) {
-        throw new InputError("Supply the token issued for the selected mailbox.");
-      }
+    if (defaults.impersonationToken && !Object.hasOwn(args, "impersonationToken") &&
+        (!hasDefaultMailbox || domain !== primaryDomain || values.userId !== primaryMailbox)) {
+      throw new InputError("Supply the token issued for the selected mailbox.");
     }
     return { values };
   }

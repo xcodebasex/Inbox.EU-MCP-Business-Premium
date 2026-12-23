@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { auditDirectoryName } from "./audit.js";
 import { isDeepStrictEqual, parseArgs, parseEnv } from "node:util";
-import { dnsName, emailAddress, operations, validateIdentifier, validateMailboxId } from "./operations.js";
+import { dnsName, emailAddress, operations, validateMailboxId } from "./operations.js";
 
 export class ConfigError extends Error {}
 
@@ -49,7 +49,7 @@ function parseDomains(value) {
       if (domains.has(domain) || !mailboxes || typeof mailboxes !== "object") throw new TypeError();
       let mailboxIds;
       if (Array.isArray(mailboxes)) {
-        mailboxIds = mailboxes.map(validateIdentifier);
+        mailboxIds = mailboxes.map(validateMailboxId);
       } else {
         mailboxIds = Object.entries(mailboxes).map(([local, id]) => {
           const address = emailAddress(local + "@" + domain);
@@ -94,9 +94,16 @@ function serverSettings(settings, cliMode) {
   } else if (domains.size === 1) {
     settings.INBOXEU_DOMAIN_NAME = domains.keys().next().value;
   }
-  const ids = domains.get(settings.INBOXEU_DOMAIN_NAME);
-  if (settings.INBOXEU_USER_ID && ids?.length && !ids.includes(settings.INBOXEU_USER_ID)) {
-    throw new ConfigError("Invalid INBOXEU_USER_ID. Choose a configured mailbox ID for the default domain.");
+  if (settings.INBOXEU_USER_ID) {
+    try {
+      validateMailboxId(settings.INBOXEU_USER_ID);
+    } catch {
+      throw new ConfigError("Invalid INBOXEU_USER_ID. Enter an internal mailbox ID.");
+    }
+    const ids = domains.get(settings.INBOXEU_DOMAIN_NAME);
+    if (ids?.length && !ids.includes(settings.INBOXEU_USER_ID)) {
+      throw new ConfigError("Invalid INBOXEU_USER_ID. Choose a configured mailbox ID for the default domain.");
+    }
   }
   return {
     mode,
