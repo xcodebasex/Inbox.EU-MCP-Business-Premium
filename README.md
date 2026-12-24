@@ -314,7 +314,7 @@ If an attempt cannot be saved, the server does not send the action. An `unconfir
 
 `not_sent` means the attempt was logged but the server stopped before sending the request, for example if it was already cancelled. An older `unconfirmed` entry or an attempt without an outcome cannot be reclassified from the journal alone.
 
-If the result is uncertain, a request fails after dispatch or the outcome cannot be saved after dispatch, look up the returned `auditActionId` in the journal’s `actionId` field. The reference identifies the attempt. Check its outcome separately.
+A confirmed mailbox deletion also returns an `auditActionId` once the outcome is saved. The same reference is returned when the result is uncertain, a request fails after dispatch or the outcome cannot be saved after dispatch. Look it up in the journal’s `actionId` field to find the matching attempt and, if saved, outcome. Check the outcome status separately; the reference alone is not proof of success and cannot restore a mailbox or recover its email address.
 
 For batch creation, the journal stores only the domain and overall result. Conflicting mailbox IDs, extra rows or inconsistent mailbox names make the result `unconfirmed`. A partial batch with unresolved rows also returns an `auditActionId`. Verify the intended addresses in the read-only mailbox list before retrying.
 

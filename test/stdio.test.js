@@ -101,6 +101,18 @@ function resultData(result) {
   return result.structuredContent;
 }
 
+function confirmedDeletionReference(result) {
+  assert.ok(!result.isError, JSON.stringify(result.content));
+  const id = result.structuredContent?.auditActionId;
+  assert.match(id ?? "", /^[0-9a-f-]{36}$/);
+  assert.deepEqual(result.structuredContent, { success: true, auditActionId: id });
+  assert.deepEqual(result.content, [
+    { type: "text", text: JSON.stringify({ success: true }) },
+    { type: "text", text: "Local audit reference: " + id },
+  ]);
+  return id;
+}
+
 function assertTargetForm(form, field) {
   assert.equal(form.mode ?? "form", "form");
   assert.match(form.message, field === "userId" ? /mailbox|user ID/i : /domain|host/i);
@@ -233,7 +245,7 @@ for (const [era, mode] of [["legacy", "legacy"], ["modern", { pin: "2026-07-28" 
     assert.equal(first.isError, true);
     assert.deepEqual(await requests(), []);
     await assert.rejects(readFile(auditLog, "utf8"), { code: "ENOENT" });
-    assert.deepEqual(resultData(await call("inboxeu_delete_mailbox")), { success: true });
+    const receipt = confirmedDeletionReference(await call("inboxeu_delete_mailbox"));
     assert.equal(forms.length, 4);
     ["domainName", "userId", "domainName", "userId"].forEach((field, i) => assertTargetForm(forms[i], field));
     assert.deepEqual((await requests()).map(({ method, url }) => [method, url]), [
@@ -246,6 +258,7 @@ for (const [era, mode] of [["legacy", "legacy"], ["modern", { pin: "2026-07-28" 
     assert.equal(attempt.event, "attempt");
     assert.equal(outcome.event, "outcome");
     assert.equal(outcome.actionId, attempt.actionId);
+    assert.equal(receipt, attempt.actionId);
     assert.equal(outcome.status, "confirmed");
   });
 
@@ -744,7 +757,7 @@ test("changing domains scopes mailbox and administrator defaults for full-mode w
   assert.deepEqual(resultData(await call("inboxeu_get_mailbox")), { data: { id: "11" } });
   const body = { surname: "Fixture" };
   assert.deepEqual(resultData(await call("inboxeu_update_mailbox", { domainName: "c.example", body })), { success: true });
-  assert.deepEqual(resultData(await call("inboxeu_delete_mailbox", { domainName: "b.example", userId: "22" })), { success: true });
+  confirmedDeletionReference(await call("inboxeu_delete_mailbox", { domainName: "b.example", userId: "22" }));
   assert.deepEqual(resultData(await call("inboxeu_remove_domain_admin", {
     domainName: "b.example", domainAdmin: "admin-b",
   })), { success: true });
@@ -938,7 +951,7 @@ test("full launch dispatches mailbox details and deletion to Inbox.eu over HTTPS
   }
   assert.deepEqual(await requests(), []);
   assert.deepEqual(resultData(await call("inboxeu_send_mailbox_details", { ...mailbox, body })), { success: true });
-  assert.deepEqual(resultData(await call("inboxeu_delete_mailbox", mailbox)), { success: true });
+  confirmedDeletionReference(await call("inboxeu_delete_mailbox", mailbox));
   assert.deepEqual((await requests()).map(({ url, method, body }) => ({ url, method, body })), [
     { url: apiRoot + "/domains/example.org/mail_users/42/details", method: "POST", body },
     { url: apiRoot + "/domains/example.org/mail_users/42", method: "DELETE", body: null },
@@ -1164,8 +1177,10 @@ test("the action audit records targets and outcomes but no secrets, request bodi
   assert.equal(resultData(await call("inboxeu_update_mailbox", {
     ...mailbox, body: { password: "private-password", forename: "private-name" },
   })).success, true);
-  assert.equal(resultData(await call("inboxeu_delete_mailbox", mailbox)).success, true);
-  assert.equal((await call("inboxeu_delete_mailbox", mailbox)).structuredContent.success, false);
+  const receipt = confirmedDeletionReference(await call("inboxeu_delete_mailbox", mailbox));
+  const rejected = await call("inboxeu_delete_mailbox", mailbox);
+  assert.equal(rejected.structuredContent.success, false);
+  assert.equal(Object.hasOwn(rejected.structuredContent, "auditActionId"), false);
   assert.equal((await call("inboxeu_delete_mailbox", mailbox)).isError, true);
   assert.equal(resultData(await call("inboxeu_create_impersonation_token", {
     ...mailbox, body: {},
@@ -1182,11 +1197,38 @@ test("the action audit records targets and outcomes but no secrets, request bodi
   ]);
   assert.deepEqual(events.filter(event => event.event === "outcome").map(event => event.status),
     ["confirmed", "confirmed", "rejected", "unconfirmed", "confirmed"]);
+  assert.equal(receipt, events[2].actionId);
   assert.equal(events[7].httpStatus, 503);
   assert.equal(new Set(events.map(event => event.actionId)).size, 5);
   for (let i = 0; i < events.length; i += 2) {
     assert.equal(events[i].actionId, events[i + 1].actionId);
     assert.ok(Date.parse(events[i].time) <= Date.parse(events[i + 1].time));
+  }
+});
+
+test("confirmed mailbox deletions return distinct references to saved audit pairs", async t => {
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { body: { data: true } }, { body: { data: true } },
+  ], { accessMode: "full" });
+  const target = { domainName: "example.org", userId: "007" };
+  const ids = [];
+  for (let i = 0; i < 2; i++) {
+    ids.push(confirmedDeletionReference(await call("inboxeu_delete_mailbox", target)));
+    assert.equal((await requests()).length, i + 1);
+  }
+  assert.notEqual(ids[0], ids[1]);
+  assert.deepEqual((await requests()).map(({ method, url, body }) => [method, url, body]),
+    ids.map(() => ["DELETE", apiRoot + "/domains/example.org/mail_users/007", null]));
+  const events = (await readFile(auditLog, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, 4);
+  for (const [i, id] of ids.entries()) {
+    const [attempt, outcome] = events.slice(i * 2, i * 2 + 2);
+    assert.deepEqual([attempt.event, attempt.actionId, attempt.target], ["attempt", id, target]);
+    assert.deepEqual([outcome.event, outcome.actionId, outcome.status], ["outcome", id, "confirmed"]);
+    for (const event of [attempt, outcome]) {
+      assert.equal(event.operation, "inboxeu_delete_mailbox");
+      assert.equal(event.method, "DELETE");
+    }
   }
 });
 
