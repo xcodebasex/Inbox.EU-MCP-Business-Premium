@@ -117,7 +117,8 @@ export async function auditAction({ directory, operation, args, apiKey, perform 
   } catch {
     return { ...result, auditWarning: auditIncomplete, auditActionId: actionId };
   }
-  const needsReference = status === "unconfirmed" ||
+  const needsReference = (operation.name === "inboxeu_delete_mailbox" && status === "confirmed") ||
+    status === "unconfirmed" ||
     (status === "partial" && unconfirmedBatchCount(result.summary) > 0);
   return needsReference ? { ...result, auditActionId: actionId } : result;
 }
