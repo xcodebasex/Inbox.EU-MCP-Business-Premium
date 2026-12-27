@@ -312,6 +312,8 @@ For a mailbox deletion, the log keeps the domain and internal mailbox ID, not th
 
 If an attempt cannot be saved, the server does not send the action. An `unconfirmed` outcome or an attempt without an outcome does not prove that the action failed; check the provider before retrying. `partial` means Inbox.eu reported that only part of a batch succeeded.
 
+If the existing log does not end with a newline, the server refuses to append a new record rather than joining it to a possibly incomplete previous entry. New write actions are blocked before dispatch in that case. Stop the server processes, preserve the original privately and have an administrator review the final record before resuming. Read operations remain available. This check is not a full integrity scan or a repair.
+
 `not_sent` means the attempt was logged but the server stopped before sending the request, for example if it was already cancelled. An older `unconfirmed` entry or an attempt without an outcome cannot be reclassified from the journal alone.
 
 If the result is uncertain, a request fails after dispatch or the outcome cannot be saved after dispatch, look up the returned `auditActionId` in the journal’s `actionId` field. The reference identifies the attempt. Check its outcome separately.

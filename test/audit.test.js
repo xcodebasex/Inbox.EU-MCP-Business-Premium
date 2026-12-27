@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rename, rm, stat } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -85,3 +85,58 @@ for (const blockOutcome of [false, true]) {
     assert.doesNotMatch(raw, /test-secret|cancelled/);
   });
 }
+
+
+test("an interrupted line after dispatch preserves history and warns without retrying", async t => {
+  const parent = await mkdtemp(join(tmpdir(), "inboxeu-audit-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const directory = join(parent, "audit");
+  const file = join(directory, auditLogName);
+  let calls = 0;
+  let original;
+  const result = await auditAction({
+    directory,
+    operation: { name: "inboxeu_delete_mailbox", method: "DELETE" },
+    args: { domainName: "example.com", userId: "123" },
+    apiKey: "test-secret",
+    async perform(markDispatched) {
+      calls++;
+      markDispatched();
+      await appendFile(file, '{"version":1,"actionId":');
+      original = await readFile(file, "utf8");
+      return { success: true };
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(await readFile(file, "utf8"), original);
+  const attempt = JSON.parse(original.split("\n")[0]);
+  assert.deepEqual(result, { success: true, auditWarning: auditIncomplete, auditActionId: attempt.actionId });
+});
+
+test("concurrent complete appends preserve separate attempt and outcome records", async t => {
+  const parent = await mkdtemp(join(tmpdir(), "inboxeu-audit-"));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const directory = join(parent, "audit");
+  const results = await Promise.all(Array.from({ length: 8 }, (_, i) => auditAction({
+    directory,
+    operation: { name: "inboxeu_delete_mailbox", method: "DELETE" },
+    args: { domainName: "example.com", userId: String(i + 1) },
+    apiKey: "test-secret",
+    async perform(markDispatched) {
+      markDispatched();
+      return { success: true };
+    },
+  })));
+  assert.equal(results.every(result => result.success && !result.auditWarning), true);
+  const events = (await readFile(join(directory, auditLogName), "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, 16);
+  const attempts = events.filter(event => event.event === "attempt");
+  assert.equal(new Set(attempts.map(event => event.actionId)).size, 8);
+  assert.equal(new Set(attempts.map(event => event.target.userId)).size, 8);
+  for (const attempt of attempts) {
+    const pair = events.filter(event => event.actionId === attempt.actionId);
+    assert.deepEqual(pair.map(event => [event.event, event.status]), [
+      ["attempt", undefined], ["outcome", "confirmed"],
+    ]);
+  }
+});
