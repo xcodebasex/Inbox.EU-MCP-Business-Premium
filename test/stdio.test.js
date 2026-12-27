@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -1212,6 +1212,52 @@ test("uncertain writes return distinct references to their saved audit attempts"
     ["attempt", ids[0], undefined], ["outcome", ids[0], "unconfirmed"],
     ["attempt", ids[1], undefined], ["outcome", ids[1], "unconfirmed"],
   ]);
+});
+
+const priorAuditRecord = JSON.stringify({
+  version: 1, actionId: "previous-fixture", event: "outcome", status: "confirmed",
+});
+
+for (const [label, tail] of [
+  ["a truncated record", '{"version":1,"actionId":'],
+  ["a complete record without its final newline", priorAuditRecord],
+]) {
+  test(`an audit log ending in ${label} blocks a new write without altering history`, async t => {
+    const { call, requests, auditDirectory, auditLog } = await connectFixture(t, [
+      { body: { data: true } },
+    ], { accessMode: "full" });
+    await mkdir(auditDirectory, { mode: 0o700 });
+    const original = priorAuditRecord + "\n" + tail;
+    await writeFile(auditLog, original, { mode: 0o600 });
+    const result = await call("inboxeu_delete_mailbox", { domainName: "example.org", userId: "42" });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /not sent.*audit log.*incomplete final line/i);
+    assert.doesNotMatch(JSON.stringify(result), /auditActionId/);
+    assert.deepEqual(await requests(), []);
+    assert.equal(await readFile(auditLog, "utf8"), original);
+  });
+}
+
+test("a newline-terminated audit log preserves history and records a distinct deletion", async t => {
+  const { call, requests, auditDirectory, auditLog } = await connectFixture(t, [
+    { body: { data: true } },
+  ], { accessMode: "full" });
+  await mkdir(auditDirectory, { mode: 0o700 });
+  const original = priorAuditRecord + "\n";
+  await writeFile(auditLog, original, { mode: 0o600 });
+  const target = { domainName: "example.org", userId: "42" };
+  const result = await call("inboxeu_delete_mailbox", target);
+  assert.ok(!result.isError);
+  assert.equal(result.structuredContent.success, true);
+  assert.equal((await requests()).length, 1);
+  const raw = await readFile(auditLog, "utf8");
+  assert.ok(raw.startsWith(original));
+  const [attempt, outcome] = raw.slice(original.length).trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(attempt.target, target);
+  assert.equal(attempt.event, "attempt");
+  assert.equal(outcome.event, "outcome");
+  assert.equal(outcome.actionId, attempt.actionId);
+  assert.equal(outcome.status, "confirmed");
 });
 
 test("an unavailable audit directory prevents deletion before the HTTP request", async t => {

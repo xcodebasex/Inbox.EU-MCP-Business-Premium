@@ -11,6 +11,7 @@ export const auditIncomplete = "The action may have been sent, but its audit out
 const auditNotSent = "The action was not sent, and its audit outcome could not be saved. Check the local audit log location and permissions.";
 
 export class AuditError extends Error {}
+class IncompleteAuditLineError extends Error {}
 export class AuditedActionError extends Error {
   constructor(cause, auditActionId) {
     super("Audited Inbox.eu action failed.", { cause });
@@ -38,10 +39,18 @@ async function appendEvent(directory, event) {
     if (error.code !== "ENOENT") throw error;
   });
   if (existing) assertPrivate(existing, "file");
-  const flags = constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);
+  const flags = constants.O_APPEND | constants.O_CREAT | constants.O_RDWR | (constants.O_NOFOLLOW ?? 0);
   const handle = await open(file, flags, 0o600);
   try {
-    assertPrivate(await handle.stat(), "file");
+    const stat = await handle.stat();
+    assertPrivate(stat, "file");
+    // A previous interrupted append may have left an unterminated record.
+    // Inspect only the last byte; never repair or rewrite existing history.
+    if (stat.size > 0) {
+      const last = Buffer.alloc(1);
+      const { bytesRead } = await handle.read(last, 0, 1, stat.size - 1);
+      if (bytesRead !== 1 || last[0] !== 0x0a) throw new IncompleteAuditLineError();
+    }
     const line = Buffer.from(JSON.stringify(event) + "\n");
     // O_APPEND and one write keep independently running MCP processes from
     // overwriting each other's entries on a local filesystem.
@@ -93,7 +102,10 @@ export async function auditAction({ directory, operation, args, apiKey, perform 
   const write = record => appendEvent(directory, { ...common, time: new Date().toISOString(), ...record });
   try {
     await write({ event: "attempt", target: targetFor(operation, args, apiKey) });
-  } catch {
+  } catch (error) {
+    if (error instanceof IncompleteAuditLineError) {
+      throw new AuditError("Inbox.eu action was not sent: the local audit log has an incomplete final line. Stop the MCP server and review the log before retrying.");
+    }
     throw new AuditError("Inbox.eu action was not sent: could not write the local audit log. Check its location and permissions.");
   }
   let result;
