@@ -196,12 +196,14 @@ export function createClient({ apiKey, fetchImpl = fetch, timeoutMs = 15000 }) {
       data = await readEnvelope(response, active, apiKey);
     } catch (error) {
       let message = emailCheckError ?? 'Could not read the response from Inbox.eu.';
-      if (error?.message === 'limit') message = 'The response exceeds 1 MiB. Request a smaller page if available.';
+      if (error?.message === 'limit') {
+        message = mutation ? 'The response exceeds 1 MiB.' : 'The response exceeds 1 MiB. Request a smaller page if available.';
+      }
       if (active.aborted) message = abortMessage(active);
-      throw apiError(message, mutation);
+      throw apiError(message, mutation, mutation ? status : undefined);
     }
     if (!matchesEnvelope(data, kind)) {
-      throw apiError(emailCheckError ?? 'Inbox.eu returned an unrecognized response.', mutation);
+      throw apiError(emailCheckError ?? 'Inbox.eu returned an unrecognized response.', mutation, mutation ? status : undefined);
     }
     return { status, data };
   };
