@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -13,7 +13,7 @@ const firstDomainPage = apiRoot + "/domains/?limit=100&offset=0";
 const fixtureKey = "stdio-test-key";
 const readTools = [
   "inboxeu_check_admin_email", "inboxeu_check_auth", "inboxeu_check_domain",
-  "inboxeu_get_2fa_status", "inboxeu_get_admin", "inboxeu_get_domain_admin",
+  "inboxeu_get_2fa_status", "inboxeu_get_admin", "inboxeu_get_domain", "inboxeu_get_domain_admin",
   "inboxeu_get_mailbox", "inboxeu_get_profile", "inboxeu_list_domains", "inboxeu_list_invoices", "inboxeu_list_mailboxes",
 ];
 const writeTools = [
@@ -42,6 +42,8 @@ function installFixture(replies, logPath, auditLog, { appendFileSync, mkdirSync,
       mkdirSync(auditLog);
     }
     if (reply.dropResponse) throw new Error("Fixture transport failed");
+    if (reply.html) return new Response(reply.html, { headers: { "content-type": "text/html" } });
+    if (reply.oversized) return Response.json({ data: "x".repeat(1024 * 1024) });
     return Response.json(reply.body ?? {}, { status: reply.status ?? 200 });
   };
 }
@@ -99,6 +101,18 @@ function resultData(result) {
   const text = result.content.find(block => block.type === "text");
   assert.deepEqual(JSON.parse(text.text), result.structuredContent);
   return result.structuredContent;
+}
+
+function confirmedDeletionReference(result) {
+  assert.ok(!result.isError, JSON.stringify(result.content));
+  const id = result.structuredContent?.auditActionId;
+  assert.match(id ?? "", /^[0-9a-f-]{36}$/);
+  assert.deepEqual(result.structuredContent, { success: true, auditActionId: id });
+  assert.deepEqual(result.content, [
+    { type: "text", text: JSON.stringify({ success: true }) },
+    { type: "text", text: "Local audit reference: " + id },
+  ]);
+  return id;
 }
 
 function assertTargetForm(form, field) {
@@ -233,7 +247,7 @@ for (const [era, mode] of [["legacy", "legacy"], ["modern", { pin: "2026-07-28" 
     assert.equal(first.isError, true);
     assert.deepEqual(await requests(), []);
     await assert.rejects(readFile(auditLog, "utf8"), { code: "ENOENT" });
-    assert.deepEqual(resultData(await call("inboxeu_delete_mailbox")), { success: true });
+    const receipt = confirmedDeletionReference(await call("inboxeu_delete_mailbox"));
     assert.equal(forms.length, 4);
     ["domainName", "userId", "domainName", "userId"].forEach((field, i) => assertTargetForm(forms[i], field));
     assert.deepEqual((await requests()).map(({ method, url }) => [method, url]), [
@@ -246,6 +260,7 @@ for (const [era, mode] of [["legacy", "legacy"], ["modern", { pin: "2026-07-28" 
     assert.equal(attempt.event, "attempt");
     assert.equal(outcome.event, "outcome");
     assert.equal(outcome.actionId, attempt.actionId);
+    assert.equal(receipt, attempt.actionId);
     assert.equal(outcome.status, "confirmed");
   });
 
@@ -744,7 +759,7 @@ test("changing domains scopes mailbox and administrator defaults for full-mode w
   assert.deepEqual(resultData(await call("inboxeu_get_mailbox")), { data: { id: "11" } });
   const body = { surname: "Fixture" };
   assert.deepEqual(resultData(await call("inboxeu_update_mailbox", { domainName: "c.example", body })), { success: true });
-  assert.deepEqual(resultData(await call("inboxeu_delete_mailbox", { domainName: "b.example", userId: "22" })), { success: true });
+  confirmedDeletionReference(await call("inboxeu_delete_mailbox", { domainName: "b.example", userId: "22" }));
   assert.deepEqual(resultData(await call("inboxeu_remove_domain_admin", {
     domainName: "b.example", domainAdmin: "admin-b",
   })), { success: true });
@@ -938,7 +953,7 @@ test("full launch dispatches mailbox details and deletion to Inbox.eu over HTTPS
   }
   assert.deepEqual(await requests(), []);
   assert.deepEqual(resultData(await call("inboxeu_send_mailbox_details", { ...mailbox, body })), { success: true });
-  assert.deepEqual(resultData(await call("inboxeu_delete_mailbox", mailbox)), { success: true });
+  confirmedDeletionReference(await call("inboxeu_delete_mailbox", mailbox));
   assert.deepEqual((await requests()).map(({ url, method, body }) => ({ url, method, body })), [
     { url: apiRoot + "/domains/example.org/mail_users/42/details", method: "POST", body },
     { url: apiRoot + "/domains/example.org/mail_users/42", method: "DELETE", body: null },
@@ -1164,8 +1179,10 @@ test("the action audit records targets and outcomes but no secrets, request bodi
   assert.equal(resultData(await call("inboxeu_update_mailbox", {
     ...mailbox, body: { password: "private-password", forename: "private-name" },
   })).success, true);
-  assert.equal(resultData(await call("inboxeu_delete_mailbox", mailbox)).success, true);
-  assert.equal((await call("inboxeu_delete_mailbox", mailbox)).structuredContent.success, false);
+  const receipt = confirmedDeletionReference(await call("inboxeu_delete_mailbox", mailbox));
+  const rejected = await call("inboxeu_delete_mailbox", mailbox);
+  assert.equal(rejected.structuredContent.success, false);
+  assert.equal(Object.hasOwn(rejected.structuredContent, "auditActionId"), false);
   assert.equal((await call("inboxeu_delete_mailbox", mailbox)).isError, true);
   assert.equal(resultData(await call("inboxeu_create_impersonation_token", {
     ...mailbox, body: {},
@@ -1182,11 +1199,38 @@ test("the action audit records targets and outcomes but no secrets, request bodi
   ]);
   assert.deepEqual(events.filter(event => event.event === "outcome").map(event => event.status),
     ["confirmed", "confirmed", "rejected", "unconfirmed", "confirmed"]);
+  assert.equal(receipt, events[2].actionId);
   assert.equal(events[7].httpStatus, 503);
   assert.equal(new Set(events.map(event => event.actionId)).size, 5);
   for (let i = 0; i < events.length; i += 2) {
     assert.equal(events[i].actionId, events[i + 1].actionId);
     assert.ok(Date.parse(events[i].time) <= Date.parse(events[i + 1].time));
+  }
+});
+
+test("confirmed mailbox deletions return distinct references to saved audit pairs", async t => {
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { body: { data: true } }, { body: { data: true } },
+  ], { accessMode: "full" });
+  const target = { domainName: "example.org", userId: "007" };
+  const ids = [];
+  for (let i = 0; i < 2; i++) {
+    ids.push(confirmedDeletionReference(await call("inboxeu_delete_mailbox", target)));
+    assert.equal((await requests()).length, i + 1);
+  }
+  assert.notEqual(ids[0], ids[1]);
+  assert.deepEqual((await requests()).map(({ method, url, body }) => [method, url, body]),
+    ids.map(() => ["DELETE", apiRoot + "/domains/example.org/mail_users/007", null]));
+  const events = (await readFile(auditLog, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, 4);
+  for (const [i, id] of ids.entries()) {
+    const [attempt, outcome] = events.slice(i * 2, i * 2 + 2);
+    assert.deepEqual([attempt.event, attempt.actionId, attempt.target], ["attempt", id, target]);
+    assert.deepEqual([outcome.event, outcome.actionId, outcome.status], ["outcome", id, "confirmed"]);
+    for (const event of [attempt, outcome]) {
+      assert.equal(event.operation, "inboxeu_delete_mailbox");
+      assert.equal(event.method, "DELETE");
+    }
   }
 });
 
@@ -1212,6 +1256,59 @@ test("uncertain writes return distinct references to their saved audit attempts"
     ["attempt", ids[0], undefined], ["outcome", ids[0], "unconfirmed"],
     ["attempt", ids[1], undefined], ["outcome", ids[1], "unconfirmed"],
   ]);
+});
+
+const priorAuditRecord = JSON.stringify({
+  version: 1, actionId: "previous-fixture", event: "outcome", status: "confirmed",
+});
+
+for (const [label, tail] of [
+  ["a truncated record", '{"version":1,"actionId":'],
+  ["a complete record without its final newline", priorAuditRecord],
+]) {
+  test(`an audit log ending in ${label} blocks deletion but permits read-only verification`, async t => {
+    const { call, requests, auditDirectory, auditLog } = await connectFixture(t, [
+      { body: { data: { data: [{ id: "0042", user: "fixture", status: "open" }], count: 1 } } },
+    ], { accessMode: "full" });
+    await mkdir(auditDirectory, { mode: 0o700 });
+    const original = priorAuditRecord + "\n" + tail;
+    await writeFile(auditLog, original, { mode: 0o600 });
+    const result = await call("inboxeu_delete_mailbox", { domainName: "example.org", userId: "0042" });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /not sent.*audit log.*incomplete final line/i);
+    assert.doesNotMatch(JSON.stringify(result), /auditActionId/);
+    assert.deepEqual(await requests(), []);
+    assert.equal(await readFile(auditLog, "utf8"), original);
+    assert.deepEqual(resultData(await call("inboxeu_list_mailboxes", { domainName: "example.org", limit: 1 })), {
+      data: [{ userId: "0042", email: "fixture@example.org", status: "open" }], total: 1, offset: 0, nextOffset: null,
+    });
+    assert.deepEqual((await requests()).map(req => [req.method, req.url]), [
+      ["GET", apiRoot + "/domains/example.org/mail_users/?limit=1&offset=0"],
+    ]);
+    assert.equal(await readFile(auditLog, "utf8"), original);
+  });
+}
+
+test("a newline-terminated audit log preserves history and records a distinct deletion", async t => {
+  const { call, requests, auditDirectory, auditLog } = await connectFixture(t, [
+    { body: { data: true } },
+  ], { accessMode: "full" });
+  await mkdir(auditDirectory, { mode: 0o700 });
+  const original = priorAuditRecord + "\n";
+  await writeFile(auditLog, original, { mode: 0o600 });
+  const target = { domainName: "example.org", userId: "0042" };
+  const result = await call("inboxeu_delete_mailbox", target);
+  const receipt = confirmedDeletionReference(result);
+  assert.equal((await requests()).length, 1);
+  const raw = await readFile(auditLog, "utf8");
+  assert.ok(raw.startsWith(original));
+  const [attempt, outcome] = raw.slice(original.length).trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(attempt.target, target);
+  assert.equal(attempt.event, "attempt");
+  assert.equal(outcome.event, "outcome");
+  assert.equal(attempt.actionId, receipt);
+  assert.equal(outcome.actionId, receipt);
+  assert.equal(outcome.status, "confirmed");
 });
 
 test("an unavailable audit directory prevents deletion before the HTTP request", async t => {
@@ -1385,4 +1482,94 @@ test("rate-limited writes ask to verify before retrying without retrying or chan
     assert.equal(events[i].event, "attempt");
     assert.equal(events[i].actionId, events[i + 1].actionId);
   }
+});
+
+test("read-only domain details verify the name and expose only operational metadata", async t => {
+  const hints = { domainId: 12, status: 0, quota: 4, validationToken: "fixture-validation-token",
+    company: { name: "fixture-company" }, createdBy: "fixture-creator",
+    domainValidations: [{ domain: { validationToken: "fixture-nested-token" } }] };
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { body: { data: { name: "BÜCHER.example", ...hints } } },
+    { body: { data: { name: "different.example", ...hints } } },
+    { body: { data: [{ name: "BÜCHER.example" }] } },
+    { body: { data: { name: "bücher.example", domainId: -1, status: "0", quota: {} } } },
+    { body: { data: { name: "https://bücher.example" } } },
+  ], { accessMode: "full", defaults: { INBOXEU_DOMAIN_NAME: "bücher.example" } });
+  const args = { domainName: "bücher.example." };
+  assert.deepEqual(resultData(await call("inboxeu_get_domain", args)), {
+    data: { name: "xn--bcher-kva.example", domainId: 12, status: 0, quota: 4 },
+  });
+  const mismatch = await call("inboxeu_get_domain", args);
+  assert.equal(mismatch.isError, true);
+  assert.match(mismatch.content[0].text, /did not confirm the requested domain/);
+  const malformed = await call("inboxeu_get_domain", args);
+  assert.equal(malformed.isError, true);
+  assert.match(malformed.content[0].text, /unexpected response/);
+  assert.deepEqual(resultData(await call("inboxeu_get_domain")), { data: { name: "xn--bcher-kva.example" } });
+  assert.equal((await call("inboxeu_get_domain", args)).isError, true);
+  await assert.rejects(readFile(auditLog), { code: "ENOENT" });
+  assert.deepEqual((await requests()).map(req => [req.method, req.url]),
+    Array.from({ length: 5 }, () => ["GET", apiRoot + "/domains/xn--bcher-kva.example"]));
+});
+
+test("domain details clarify multiple configured domains without dispatching prematurely", async t => {
+  const forms = [];
+  const { call, requests } = await connectFixture(t, [
+    { body: { data: { name: "second.example", quota: 4 } } },
+  ], {
+    defaults: { INBOXEU_DOMAINS: JSON.stringify({ "first.example": ["1"], "second.example": ["2"] }) },
+    onElicit: async form => {
+      forms.push(form);
+      assert.equal((await requests()).length, 0);
+      return { action: "accept", content: { domainName: "second.example" } };
+    },
+  });
+  assert.deepEqual(resultData(await call("inboxeu_get_domain")), { data: { name: "second.example", quota: 4 } });
+  assert.equal(forms.length, 1);
+  assertTargetForm(forms[0], "domainName");
+  assert.deepEqual((await requests()).map(req => [req.method, req.url]), [
+    ["GET", apiRoot + "/domains/second.example"],
+  ]);
+});
+
+test("the action journal keeps received status on unreadable write replies", async t => {
+  const marker = "fixture-private-reply-content";
+  const { call, requests, auditLog } = await connectFixture(t, [
+    { html: "<html>" + marker + "</html>" },
+    { body: { unexpected: marker } },
+    { oversized: true },
+    { status: 503 },
+    { dropResponse: true },
+    { body: { data: true } },
+    { oversized: true },
+  ], { accessMode: "full" });
+  const mailbox = { domainName: "example.org", userId: "42" };
+  const writes = [];
+  for (let i = 0; i < 6; i++) writes.push(await call("inboxeu_delete_mailbox", mailbox));
+  const read = await call("inboxeu_get_mailbox", mailbox);
+  assert.equal(read.isError, true);
+  assert.match(read.content[0].text, /Request a smaller page/);
+  assert.deepEqual((await requests()).map(req => req.method), [...Array(6).fill("DELETE"), "GET"]);
+
+  const raw = await readFile(auditLog, "utf8");
+  assert.ok(!raw.includes(marker));
+  assert.ok(!JSON.stringify(writes).includes(marker));
+  const events = raw.trimEnd().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.length, 12);
+  assert.deepEqual(events.filter(event => event.event === "outcome").map(event => [event.status, event.httpStatus]), [
+    ["unconfirmed", 200], ["unconfirmed", 200], ["unconfirmed", 200],
+    ["unconfirmed", 503], ["unconfirmed", undefined], ["confirmed", undefined],
+  ]);
+  assert.equal(new Set(events.map(event => event.actionId)).size, 6);
+  for (const [i, write] of writes.entries()) {
+    assert.equal(events[2 * i].event, "attempt");
+    assert.equal(events[2 * i].actionId, events[2 * i + 1].actionId);
+    if (i === 5) continue;
+    assert.equal(write.isError, true);
+    assert.equal(write.structuredContent.auditActionId, events[2 * i].actionId);
+    assert.match(write.content[0].text, /Check Inbox\.eu before retrying\./);
+  }
+  assert.equal(confirmedDeletionReference(writes[5]), events[10].actionId);
+  assert.match(writes[2].content[0].text, /response exceeds 1 MiB/);
+  assert.doesNotMatch(writes[2].content[0].text, /smaller page/);
 });
